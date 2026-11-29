@@ -4172,15 +4172,8 @@ const ATT = (() => {
 
     const onLeaveToday = counts["On Leave"] + counts["1st Half Leave"] + counts["2nd Half Leave"];
     const weekOffToday = counts["Week Off"];
-    const ovMonthDates = daysInMonth(monthStr);
-    let rosterOffMonth = 0;
-    employees.forEach(emp => {
-      ovMonthDates.forEach(dt => {
-        const ro = roster[`${emp.id}|${dt}`];
-        if (ro && ro.isOff) rosterOffMonth++;
-      });
-    });
-    const offToday = weekOffToday + rosterOffMonth;
+    const rosterOffToday = counts["Roster Off"];
+    const offToday = weekOffToday + rosterOffToday;
     const leads = employees.filter(e => e.role === "lead").length;
     const specs = employees.filter(e => e.role === "specialist").length;
     const anas = employees.filter(e => e.role === "analyst").length;
@@ -4203,7 +4196,7 @@ const ATT = (() => {
         <div class="figure">
           <div class="fig-label">Week Off / Roster Off</div>
           <div class="fig-value" style="color:var(--weekoff)">${offToday}</div>
-          <div class="fig-sub">${weekOffToday} Week Off &middot; ${rosterOffMonth} Roster Off</div>
+          <div class="fig-sub">${weekOffToday} Week Off${rosterOffToday > 0 ? ` &middot; ${rosterOffToday} Roster Off` : ""}</div>
         </div>
       </div>
 
