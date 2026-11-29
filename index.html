@@ -1327,7 +1327,6 @@ html.screenshot-mode .att-tab{display:flex !important;flex:none !important;opaci
               <button class="dock-subtab" data-dash-mode="ipa" title="IPA Dashboard">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                 <span class="sub-lbl">IPA</span>
-                <span class="sub-pill">IPA</span>
               </button>
             </div>
           </div>
@@ -3777,6 +3776,17 @@ const ATT = (() => {
   const mapLeaveToDb = lv => ({ id: lv.id, emp_id: lv.empId, emp_name: cleanMemberName(lv.employeeName), leave_type: lv.leaveType || "Casual Leave", dates: lv.dates || [], days_count: Number(lv.daysCount || 1), status: lv.status || "Approved", reason: lv.reason || "", proof_data: safeDataImageUrl(lv.screenshot) || null, updated_at: new Date().toISOString() });
 
   async function syncFromSupabase(silent = true) {
+    const prevBalances = {};
+    const collectBal = list => {
+      if (!Array.isArray(list)) return;
+      list.forEach(e => {
+        if (e && e.id && e.leaveBalances && typeof e.leaveBalances === "object" && Object.keys(e.leaveBalances).length) {
+          prevBalances[e.id] = { ...(prevBalances[e.id] || {}), ...e.leaveBalances };
+        }
+      });
+    };
+    collectBal(safeJsonParse(localStorage.getItem(LS.emp) || "[]", []));
+    collectBal(employees);
     loadLocal();
     const sb = sbClient();
     if (!sb) { sbMode = "needs_setup"; updateSbBadge(); return; }
@@ -3787,10 +3797,15 @@ const ATT = (() => {
       if (Array.isArray(resE.data) && resE.data.length > 0) {
         hasLeaveBalancesCol = "leave_balances" in resE.data[0];
         const mig = migrateRosterDefaults(resE.data.map(mapEmpFromDb));
-        employees = mig.list;
+        employees = mig.list.map(e => {
+          const hasDbBal = e.leaveBalances && Object.keys(e.leaveBalances).length > 0;
+          return (!hasLeaveBalancesCol || !hasDbBal) && prevBalances[e.id]
+            ? { ...e, leaveBalances: { ...prevBalances[e.id], ...(e.leaveBalances || {}) } }
+            : e;
+        });
         if (mig.changed && canAdminWrite()) { try { await sb.from("team_employees").upsert(employees.map(e => mapEmpToDb(e))); } catch (_) {} }
       } else {
-        employees = DEFAULT_TEAM_ROSTER.map(x => ({ ...x, leaveBalances: {} }));
+        employees = DEFAULT_TEAM_ROSTER.map(x => ({ ...x, leaveBalances: prevBalances[x.id] || {} }));
         if (canAdminWrite()) { try { await sb.from("team_employees").upsert(employees.map(e => mapEmpToDb(e))); } catch (_) {} }
       }
       const [resA, resL, resR] = await Promise.all([
@@ -4157,8 +4172,15 @@ const ATT = (() => {
 
     const onLeaveToday = counts["On Leave"] + counts["1st Half Leave"] + counts["2nd Half Leave"];
     const weekOffToday = counts["Week Off"];
-    const rosterOffToday = counts["Roster Off"];
-    const offToday = weekOffToday + rosterOffToday;
+    const ovMonthDates = daysInMonth(monthStr);
+    let rosterOffMonth = 0;
+    employees.forEach(emp => {
+      ovMonthDates.forEach(dt => {
+        const ro = roster[`${emp.id}|${dt}`];
+        if (ro && ro.isOff) rosterOffMonth++;
+      });
+    });
+    const offToday = weekOffToday + rosterOffMonth;
     const leads = employees.filter(e => e.role === "lead").length;
     const specs = employees.filter(e => e.role === "specialist").length;
     const anas = employees.filter(e => e.role === "analyst").length;
@@ -4181,7 +4203,7 @@ const ATT = (() => {
         <div class="figure">
           <div class="fig-label">Week Off / Roster Off</div>
           <div class="fig-value" style="color:var(--weekoff)">${offToday}</div>
-          <div class="fig-sub">${weekOffToday} Week Off &middot; ${rosterOffToday} Roster Off</div>
+          <div class="fig-sub">${weekOffToday} Week Off &middot; ${rosterOffMonth} Roster Off</div>
         </div>
       </div>
 
@@ -4311,19 +4333,21 @@ const ATT = (() => {
           type: f.name.toLowerCase().endsWith(".csv") ? "string" : "array",
           cellDates: false, cellStyles: false, cellNF: false, cellFormula: false
         });
-        let matchedGrid = null, idCol = -1, nameCol = -1, ptoRemCol = -1, ptoMaxCol = -1, usedCol = -1, dataStartRow = 1;
+        let matchedGrid = null, idCol = -1, nameCol = -1, ptoRemCol = -1, ptoMaxCol = -1, totalUsedCol = -1, usedCol = -1, dataStartRow = 1;
 
         for (const sName of wb.SheetNames) {
           const grid = XLSX.utils.sheet_to_json(wb.Sheets[sName], { header: 1, defval: "" });
           if (!grid || grid.length < 2) continue;
           const r0 = (grid[0] || []).map(x => String(x || "").trim());
           const r1 = (grid[1] || []).map(x => String(x || "").trim());
-          let cId = -1, cName = -1, cPtoRem = -1, cPtoMax = -1, cUsed = -1, startR = 1;
+          let cId = -1, cName = -1, cPtoRem = -1, cPtoMax = -1, cTotalUsed = -1, cUsed = -1, startR = 1;
 
           r0.forEach((h, idx) => {
             const hl = h.toLowerCase();
             if (cId === -1 && /^(employee\s*id|emp.?id|emp.?code|id)$/.test(hl)) cId = idx;
             else if (cName === -1 && /^(name|employee|employee\s*name|member)$/.test(hl)) cName = idx;
+            else if (cTotalUsed === -1 && /^total\s*used$/.test(hl)) cTotalUsed = idx;
+            else if (cUsed === -1 && /^(year\s*used|leave\s*used|pto\s*used|used)$/.test(hl)) cUsed = idx;
           });
 
           const ptoIdx = r0.findIndex(h => /^(paid\s*time\s*off|pto|annual\s*leave)$/i.test(h));
@@ -4346,20 +4370,19 @@ const ATT = (() => {
           if (cPtoRem === -1 || cPtoMax === -1) {
             r0.forEach((h, idx) => {
               const hl = h.toLowerCase();
-              if (cUsed === -1 && /^(year\s*used|leave\s*used|pto\s*used|used)$/.test(hl)) cUsed = idx;
-              else if (cPtoMax === -1 && /^(annual\s*quota|quota|pto\s*max|max)$/.test(hl)) cPtoMax = idx;
+              if (cPtoMax === -1 && /^(annual\s*quota|quota|pto\s*max|max)$/.test(hl)) cPtoMax = idx;
               else if (cPtoRem === -1 && /^(pto\s*remaining|remaining)$/.test(hl)) cPtoRem = idx;
             });
           }
 
-          if ((cId !== -1 || cName !== -1) && ((cPtoRem !== -1 && cPtoMax !== -1) || cUsed !== -1)) {
-            matchedGrid = grid; idCol = cId; nameCol = cName; ptoRemCol = cPtoRem; ptoMaxCol = cPtoMax; usedCol = cUsed; dataStartRow = startR;
+          if ((cId !== -1 || cName !== -1) && (cTotalUsed !== -1 || cUsed !== -1 || (cPtoRem !== -1 && cPtoMax !== -1))) {
+            matchedGrid = grid; idCol = cId; nameCol = cName; ptoRemCol = cPtoRem; ptoMaxCol = cPtoMax; totalUsedCol = cTotalUsed; usedCol = cUsed; dataStartRow = startR;
             break;
           }
         }
 
         if (!matchedGrid) {
-          toast("Could not find Paid Time Off / Year Used columns with Employee ID or Name.", "warn");
+          toast("Could not find Total Used / Paid Time Off columns with Employee ID or Name.", "warn");
           return;
         }
 
@@ -4379,21 +4402,22 @@ const ATT = (() => {
           if (!emp || seenEmp.has(emp.id)) continue;
 
           let targetUsed = null, nextQuota = null;
-          if (ptoMaxCol !== -1 && ptoRemCol !== -1) {
-            const pMax = parseFloat(row[ptoMaxCol]);
-            const pRem = parseFloat(row[ptoRemCol]);
-            if (Number.isFinite(pMax) && Number.isFinite(pRem)) {
-              nextQuota = round1(pMax);
-              targetUsed = Math.max(0, round1(pMax - pRem));
-            }
+          if (ptoMaxCol !== -1 && Number.isFinite(parseFloat(row[ptoMaxCol]))) {
+            nextQuota = round1(parseFloat(row[ptoMaxCol]));
+          }
+          if (totalUsedCol !== -1) {
+            const tVal = parseFloat(row[totalUsedCol]);
+            if (Number.isFinite(tVal) && tVal >= 0) targetUsed = round1(tVal);
           }
           if (targetUsed === null && usedCol !== -1) {
             const uVal = parseFloat(row[usedCol]);
-            if (Number.isFinite(uVal) && uVal >= 0) {
-              targetUsed = round1(uVal);
-              if (ptoMaxCol !== -1 && Number.isFinite(parseFloat(row[ptoMaxCol]))) {
-                nextQuota = round1(parseFloat(row[ptoMaxCol]));
-              }
+            if (Number.isFinite(uVal) && uVal >= 0) targetUsed = round1(uVal);
+          }
+          if (targetUsed === null && ptoMaxCol !== -1 && ptoRemCol !== -1) {
+            const pMax = parseFloat(row[ptoMaxCol]);
+            const pRem = parseFloat(row[ptoRemCol]);
+            if (Number.isFinite(pMax) && Number.isFinite(pRem)) {
+              targetUsed = Math.max(0, round1(pMax - pRem));
             }
           }
           if (targetUsed === null) continue;
