@@ -3589,6 +3589,8 @@ const DEFAULT_TEAM_ROSTER = [
 const ATT = (() => {
   const cleanMemberName = s => String(s || "").replace(/\s*\(SP\)\s*$/i, "").trim();
   const roleLabel = r => r === "lead" ? "Team Lead" : r === "specialist" ? "Specialist" : "Analyst";
+  const round1 = n => Math.round((Number(n) || 0) * 10) / 10;
+  const normMatchKey = s => cleanMemberName(s).toLowerCase().replace(/[^a-z0-9]/g, "");
   const STATUS_LIST = ["Present", "Absent", "On Leave", "1st Half Leave", "2nd Half Leave", "Week Off", "Roster Off"];
   const STATUS_META = {
     "Present":        { code: "P",  cls: "good",    mx: "mx-P",  dot: "var(--good)" },
@@ -3626,7 +3628,7 @@ const ATT = (() => {
   ];
 
   let employees = [], logs = {}, leaves = [], roster = {}, tlGroups = [];
-  let sbMode = "checking", rtBound = false;
+  let sbMode = "checking", rtBound = false, hasLeaveBalancesCol = false;
   let subtab = "overview", activeDate = "", monthStr = "", yearNum = 2026;
   let search = "", shiftFilter = "all", roleFilter = "all";
   let leaveProofData = null;
@@ -3687,10 +3689,7 @@ const ATT = (() => {
       return { status: st, source: "leave", lv, rec: {} };
     }
     const ro = roster[k];
-    if (ro) {
-      if (ro.isOff) return { status: "Roster Off", source: "roster", rec: {} };
-      return { status: "", source: "roster_work", ro, rec: rec || {} };
-    }
+    if (ro && ro.isOff) return { status: "Roster Off", source: "roster", rec: {} };
     if (isWeekOff(emp, dateStr)) return { status: "Week Off", source: "shift", rec: {} };
     return { status: "", source: "none", rec: rec || {} };
   }
@@ -3727,6 +3726,9 @@ const ATT = (() => {
         next.managerId = "emp_01";
         changed = true;
       }
+      if (!next.leaveBalances || typeof next.leaveBalances !== "object" || Array.isArray(next.leaveBalances)) {
+        next.leaveBalances = {};
+      }
       return next;
     });
     return { list: out, changed };
@@ -3761,8 +3763,12 @@ const ATT = (() => {
     else { pill.classList.add("setup"); txt.textContent = "Local · Setup SQL"; }
   }
 
-  const mapEmpFromDb = r => ({ id: r.id, empCode: r.emp_code || "", name: cleanMemberName(r.name), role: r.role || "analyst", shift: r.shift || "Mon-Fri", weekOff: r.week_off || deriveWeekOffLabel(r.shift || "Mon-Fri"), appName: r.app_name || "", location: r.location || "Dhaka", managerId: r.manager_id || null, annualQuota: Number(r.annual_quota || 20), sortOrder: Number(r.sort_order || 99) });
-  const mapEmpToDb = e => ({ id: e.id, emp_code: e.empCode || "", name: cleanMemberName(e.name), role: e.role, shift: e.shift, week_off: e.weekOff || deriveWeekOffLabel(e.shift), app_name: e.appName || "", location: e.location || "Dhaka", manager_id: e.managerId || null, annual_quota: Number(e.annualQuota || 20), sort_order: Number(e.sortOrder || 99), updated_at: new Date().toISOString() });
+  const mapEmpFromDb = r => ({ id: r.id, empCode: r.emp_code || "", name: cleanMemberName(r.name), role: r.role || "analyst", shift: r.shift || "Mon-Fri", weekOff: r.week_off || deriveWeekOffLabel(r.shift || "Mon-Fri"), appName: r.app_name || "", location: r.location || "Dhaka", managerId: r.manager_id || null, annualQuota: Number(r.annual_quota || 20), leaveBalances: (r.leave_balances && typeof r.leave_balances === "object" && !Array.isArray(r.leave_balances)) ? r.leave_balances : {}, sortOrder: Number(r.sort_order || 99) });
+  const mapEmpToDb = (e, includeBalances = hasLeaveBalancesCol) => {
+    const row = { id: e.id, emp_code: e.empCode || "", name: cleanMemberName(e.name), role: e.role, shift: e.shift, week_off: e.weekOff || deriveWeekOffLabel(e.shift), app_name: e.appName || "", location: e.location || "Dhaka", manager_id: e.managerId || null, annual_quota: Number(e.annualQuota || 20), sort_order: Number(e.sortOrder || 99), updated_at: new Date().toISOString() };
+    if (includeBalances) row.leave_balances = (e.leaveBalances && typeof e.leaveBalances === "object" && !Array.isArray(e.leaveBalances)) ? e.leaveBalances : {};
+    return row;
+  };
   const mapTlGroupFromDb = r => ({ id: r.id, leadName: r.lead_name, shift: r.shift || "Mon-Fri", weekOff: r.week_off || deriveWeekOffLabel(r.shift || "Mon-Fri"), location: r.location || "Dhaka", members: Array.isArray(r.members) ? r.members.map(m => ({ ...m, name: cleanMemberName(m.name) })) : [], sortOrder: Number(r.sort_order || 99) });
   const mapTlGroupToDb = g => ({ id: g.id, lead_name: g.leadName, shift: g.shift || "Mon-Fri", week_off: g.weekOff || deriveWeekOffLabel(g.shift || "Mon-Fri"), location: g.location || "Dhaka", members: Array.isArray(g.members) ? g.members : [], sort_order: Number(g.sortOrder || 99), updated_at: new Date().toISOString() });
   const mapLogFromDb = r => ({ id: r.id, empId: r.emp_id, date: r.att_date, status: r.status, lateTime: r.late_time || "", timestamp: r.marked_at || "", notes: r.notes || "", totalPoints: r.total_points ?? "", irCount: r.ir_count ?? "", reconCount: r.recon_count ?? "", frCount: r.fr_count ?? "" });
@@ -3779,12 +3785,13 @@ const ATT = (() => {
       if (resE.error) { sbMode = "needs_setup"; updateSbBadge(); if (!silent) toast("Supabase tables not detected yet — open Setup SQL", "warn"); return; }
       sbMode = "connected"; updateSbBadge();
       if (Array.isArray(resE.data) && resE.data.length > 0) {
+        hasLeaveBalancesCol = "leave_balances" in resE.data[0];
         const mig = migrateRosterDefaults(resE.data.map(mapEmpFromDb));
         employees = mig.list;
-        if (mig.changed && canAdminWrite()) { try { await sb.from("team_employees").upsert(employees.map(mapEmpToDb)); } catch (_) {} }
+        if (mig.changed && canAdminWrite()) { try { await sb.from("team_employees").upsert(employees.map(e => mapEmpToDb(e))); } catch (_) {} }
       } else {
-        employees = DEFAULT_TEAM_ROSTER.map(x => ({ ...x }));
-        if (canAdminWrite()) { try { await sb.from("team_employees").upsert(employees.map(mapEmpToDb)); } catch (_) {} }
+        employees = DEFAULT_TEAM_ROSTER.map(x => ({ ...x, leaveBalances: {} }));
+        if (canAdminWrite()) { try { await sb.from("team_employees").upsert(employees.map(e => mapEmpToDb(e))); } catch (_) {} }
       }
       const [resA, resL, resR] = await Promise.all([
         sb.from("attendance_logs").select("*"),
@@ -3880,16 +3887,30 @@ const ATT = (() => {
       if (error) toast(safeErrMsg(error, "Delete failed."), "warn");
     }
   }
-  async function dbUpsertEmployee(emp) {
-    if (!canAdminWrite()) return;
-    const idx = employees.findIndex(x => x.id === emp.id);
-    if (idx >= 0) employees[idx] = emp; else employees.push(emp);
+  async function dbUpsertEmployeesBatch(list) {
+    if (!canAdminWrite() || !Array.isArray(list) || !list.length) return;
+    list.forEach(emp => {
+      const idx = employees.findIndex(x => x.id === emp.id);
+      if (idx >= 0) employees[idx] = emp; else employees.push(emp);
+    });
     employees.sort((a, b) => (a.sortOrder || 999) - (b.sortOrder || 999));
     saveLocal();
     if (sbMode === "connected" && sbClient()) {
-      const { error } = await sbClient().from("team_employees").upsert(mapEmpToDb(emp));
-      if (error) toast(safeErrMsg(error, "Save failed."), "warn");
+      let { error } = await sbClient().from("team_employees").upsert(list.map(e => mapEmpToDb(e, true)));
+      if (error && (/leave_balances/i.test(error.message || "") || error.code === "PGRST204")) {
+        hasLeaveBalancesCol = false;
+        const retry = await sbClient().from("team_employees").upsert(list.map(e => mapEmpToDb(e, false)));
+        if (retry.error) toast(safeErrMsg(retry.error, "Save failed."), "warn");
+        else toast("Saved locally. Run the 1-line SQL migration in Supabase to cloud-sync Year Used balances.", "warn");
+      } else if (error) {
+        toast(safeErrMsg(error, "Save failed."), "warn");
+      } else {
+        hasLeaveBalancesCol = true;
+      }
     }
+  }
+  async function dbUpsertEmployee(emp) {
+    await dbUpsertEmployeesBatch([emp]);
   }
   async function dbDeleteEmployee(empId) {
     if (!canAdminWrite()) return;
@@ -3959,6 +3980,26 @@ const ATT = (() => {
       (lv.dates || []).forEach(d => { if (d >= startD && d <= endD) used += weight; });
     });
     return used;
+  }
+  function getYearLoggedUsed(emp, yr = yearNum) {
+    return round1(computeLeaveDaysInRange(emp, `${yr}-01-01`, `${yr}-12-31`));
+  }
+  function getYearBaseUsed(emp, yr = yearNum) {
+    return round1(Number((emp.leaveBalances && emp.leaveBalances[String(yr)]) || 0));
+  }
+  function getYearUsed(emp, yr = yearNum) {
+    return Math.max(0, round1(getYearBaseUsed(emp, yr) + getYearLoggedUsed(emp, yr)));
+  }
+  function getYearRemaining(emp, yr = yearNum) {
+    return Math.max(0, round1(Number(emp.annualQuota ?? 20) - getYearUsed(emp, yr)));
+  }
+  function setYearUsedTarget(emp, yr, targetUsed, newQuota) {
+    const nextBal = { ...(emp.leaveBalances && typeof emp.leaveBalances === "object" ? emp.leaveBalances : {}) };
+    nextBal[String(yr)] = round1(Math.max(0, Number(targetUsed) || 0) - getYearLoggedUsed(emp, yr));
+    const q = (newQuota !== undefined && newQuota !== null && Number.isFinite(Number(newQuota)) && Number(newQuota) >= 0)
+      ? round1(Number(newQuota))
+      : Number(emp.annualQuota ?? 20);
+    return { ...emp, annualQuota: q, leaveBalances: nextBal };
   }
   function computeEmployeeStatsForDates(emp, dateList) {
     let scheduled = 0, present = 0, late = 0, half = 0, onLeave = 0, absent = 0, weekOff = 0, rosterOff = 0;
@@ -4043,8 +4084,8 @@ const ATT = (() => {
     const yRows = employees.map(e => {
       const yDates = []; for (let m = 1; m <= 12; m++) yDates.push(...daysInMonth(`${yearNum}-${String(m).padStart(2, "0")}`));
       const st = computeEmployeeStatsForDates(e, yDates);
-      const used = computeLeaveDaysInRange(e, `${yearNum}-01-01`, `${yearNum}-12-31`);
-      return { ID: e.empCode, Name: e.name, Role: e.role, Shift: e.shift, Present: st.present, Late: st.late, "Leave Used": used, "Annual Quota": e.annualQuota, Remaining: Math.max(0, e.annualQuota - used), Absent: st.absent, "Yearly Att %": st.attPct.toFixed(1) + "%" };
+      const used = getYearUsed(e, yearNum);
+      return { ID: e.empCode, Name: cleanMemberName(e.name), Role: e.role, Shift: e.shift, Present: st.present, Late: st.late, "Leave Used": used, "Annual Quota": e.annualQuota, Remaining: getYearRemaining(e, yearNum), Absent: st.absent, "Yearly Att %": st.attPct.toFixed(1) + "%" };
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(safeExcelRows(yRows)), `Yearly_${yearNum}`);
 
@@ -4151,8 +4192,10 @@ const ATT = (() => {
             <p class="deck">Click any member row to inspect monthly &amp; yearly attendance details.</p>
           </div>
           <div class="head-actions">
+            <select class="att-select" id="ovYearSel">${[2024, 2025, 2026, 2027, 2028].map(y => `<option value="${y}" ${y === yearNum ? "selected" : ""}>${y}</option>`).join("")}</select>
             <div class="search-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg><input type="text" id="ovSearchInp" placeholder="Filter member or ID…" value="${esc(search)}"></div>
             <select class="att-select" id="ovShiftSel"><option value="all" ${shiftFilter === "all" ? "selected" : ""}>All Shifts</option><option value="Mon-Fri" ${shiftFilter === "Mon-Fri" ? "selected" : ""}>Mon-Fri</option><option value="Sat-Wed" ${shiftFilter === "Sat-Wed" ? "selected" : ""}>Sat-Wed</option></select>
+            ${adm ? `<label class="btn btn-sm" style="cursor:pointer" title="Import HR Leave Balance Excel or CSV">Import Balance XLSX<input type="file" id="ovBalanceFile" accept=".xlsx,.xls,.csv" style="display:none"></label>` : ""}
             ${adm ? `<button class="btn btn-primary" id="ovLogLeaveBtn">+ Log Leave</button>` : ""}
           </div>
         </div>
@@ -4165,8 +4208,8 @@ const ATT = (() => {
               ${list.map((emp, idx) => {
                 const todayRes = resolveStatus(emp, d), meta = STATUS_META[todayRes.status];
                 const mUsed = computeLeaveDaysInRange(emp, `${monthStr}-01`, `${monthStr}-31`);
-                const yUsed = computeLeaveDaysInRange(emp, `${yearNum}-01-01`, `${yearNum}-12-31`);
-                const rem = Math.max(0, Number(emp.annualQuota || 20) - yUsed);
+                const yUsed = getYearUsed(emp, yearNum);
+                const rem = getYearRemaining(emp, yearNum);
                 const remCls = rem <= 3 ? "bad" : rem <= 7 ? "warn" : "good";
                 const rLbl = roleLabel(emp.role);
                 return `<tr class="clickable" data-ov-emp="${esc(emp.id)}">
@@ -4176,9 +4219,9 @@ const ATT = (() => {
                   <td><span class="loc-tag">${rLbl}</span></td>
                   <td><span class="shift-badge">${esc(emp.shift)}</span></td>
                   <td style="font-size:12px;color:var(--ink-soft);white-space:nowrap">${esc(emp.weekOff)}</td>
-                  <td>${meta ? `<span class="pill ${meta.cls}">${esc(todayRes.status)}</span>` : `<span class="pill muted">${todayRes.source === "roster_work" ? "Roster Work" : "Working"}</span>`}</td>
+                  <td>${meta ? `<span class="pill ${meta.cls}">${esc(todayRes.status)}</span>` : `<span class="pill muted">Working</span>`}</td>
                   <td class="num mono-val" style="color:${mUsed > 0 ? "var(--leave)" : "var(--ink-faint)"}">${mUsed}</td>
-                  <td class="num mono-val">${yUsed} / ${emp.annualQuota}</td>
+                  <td class="num mono-val" style="white-space:nowrap">${yUsed} / ${emp.annualQuota}${adm ? `<button type="button" class="btn btn-sm" data-edit-bal="${esc(emp.id)}" title="Edit Year Used & Annual Quota" style="padding:2px 7px;margin-left:6px;font-size:11px">Edit</button>` : ""}</td>
                   <td><span class="pill ${remCls}">${rem} left</span></td>
                 </tr>`;
               }).join("") || `<tr><td colspan="10" style="text-align:center;color:var(--ink-faint);padding:28px">No matching members.</td></tr>`}
@@ -4187,11 +4230,189 @@ const ATT = (() => {
         </div>
       </section>`;
 
+    document.getElementById("ovYearSel").onchange = e => { yearNum = parseInt(e.target.value, 10) || yearNum; renderOverview(box); };
     document.getElementById("ovSearchInp").oninput = e => { search = e.target.value; renderOverview(box); };
     document.getElementById("ovShiftSel").onchange = e => { shiftFilter = e.target.value; renderOverview(box); };
+    const ovBalEl = document.getElementById("ovBalanceFile");
+    if (ovBalEl) ovBalEl.onchange = async e => {
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+      await importLeaveBalanceFile(f, box);
+    };
     const ovLogBtn = document.getElementById("ovLogLeaveBtn");
     if (ovLogBtn) ovLogBtn.onclick = () => { subtab = "leaves"; renderView(document.getElementById("mainContentArea")); };
+    box.querySelectorAll("[data-edit-bal]").forEach(btn => btn.onclick = async ev => {
+      ev.stopPropagation();
+      const emp = employees.find(x => x.id === btn.dataset.editBal);
+      if (emp) await openEditLeaveBalanceModal(emp, box);
+    });
     box.querySelectorAll("[data-ov-emp]").forEach(tr => tr.onclick = () => openEmployeeYearlyModal(tr.dataset.ovEmp));
+  }
+
+  async function openEditLeaveBalanceModal(emp, box) {
+    if (!(await requireAdmin(`edit leave balance for ${cleanMemberName(emp.name)}`))) return;
+    const curUsed = getYearUsed(emp, yearNum);
+    const curQuota = Number(emp.annualQuota ?? 20);
+    const logged = getYearLoggedUsed(emp, yearNum);
+    const curRem = getYearRemaining(emp, yearNum);
+    openGenericModal(`Update Leave Balance — ${cleanMemberName(emp.name)} (${yearNum})`, `
+      <div class="kpi-strip" style="margin-bottom:14px">
+        <div class="mini-kpi"><span>Employee ID</span><strong>${esc(emp.empCode || "—")}</strong></div>
+        <div class="mini-kpi"><span>Logged in Tracker (${yearNum})</span><strong style="color:var(--leave)">${logged}</strong></div>
+        <div class="mini-kpi"><span>Remaining Preview</span><strong id="balRemPreview" style="color:var(--good)">${curRem}</strong></div>
+      </div>
+      <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:12px">
+        <div class="field">
+          <label>Year Used (${yearNum})</label>
+          <input type="number" id="balUsedInp" min="0" max="365" step="0.5" value="${curUsed}">
+        </div>
+        <div class="field">
+          <label>Annual Quota (PTO Max)</label>
+          <input type="number" id="balQuotaInp" min="0" max="365" step="0.5" value="${curQuota}">
+        </div>
+      </div>
+      <p style="font-size:12px;color:var(--ink-faint);margin-top:10px">Remaining is automatically calculated as <strong>Annual Quota &minus; Year Used</strong>. Future approved leaves in ${yearNum} will add onto this total.</p>`,
+      async () => {
+        const uVal = parseFloat(document.getElementById("balUsedInp").value);
+        const qVal = parseFloat(document.getElementById("balQuotaInp").value);
+        if (!Number.isFinite(uVal) || uVal < 0 || !Number.isFinite(qVal) || qVal < 0) {
+          toast("Enter valid non-negative numbers for Year Used and Quota", "warn");
+          return;
+        }
+        const updated = setYearUsedTarget(emp, yearNum, round1(uVal), round1(qVal));
+        await dbUpsertEmployee(updated);
+        closeGenericModal();
+        toast(`Updated ${cleanMemberName(emp.name)} (${yearNum}): ${getYearUsed(updated, yearNum)} / ${updated.annualQuota} used`);
+        if (box) renderOverview(box); else renderAttSubtab();
+      },
+      () => {
+        const uEl = document.getElementById("balUsedInp");
+        const qEl = document.getElementById("balQuotaInp");
+        const prevEl = document.getElementById("balRemPreview");
+        const syncPrev = () => {
+          const rem = Math.max(0, round1((parseFloat(qEl.value) || 0) - (parseFloat(uEl.value) || 0)));
+          if (prevEl) {
+            prevEl.textContent = String(rem);
+            prevEl.style.color = rem <= 3 ? "var(--danger)" : rem <= 7 ? "var(--warn)" : "var(--good)";
+          }
+        };
+        if (uEl) uEl.oninput = syncPrev;
+        if (qEl) qEl.oninput = syncPrev;
+      });
+  }
+
+  async function importLeaveBalanceFile(f, box) {
+    if (!(await requireAdmin("import leave balances"))) return;
+    const ferr = safeUploadCheck(f, [".xlsx", ".xls", ".csv"], 15 * 1024 * 1024);
+    if (ferr) { toast(ferr, "warn"); return; }
+    const rd = new FileReader();
+    rd.onload = async ev => {
+      try {
+        const wb = XLSX.read(ev.target.result, {
+          type: f.name.toLowerCase().endsWith(".csv") ? "string" : "array",
+          cellDates: false, cellStyles: false, cellNF: false, cellFormula: false
+        });
+        let matchedGrid = null, idCol = -1, nameCol = -1, ptoRemCol = -1, ptoMaxCol = -1, usedCol = -1, dataStartRow = 1;
+
+        for (const sName of wb.SheetNames) {
+          const grid = XLSX.utils.sheet_to_json(wb.Sheets[sName], { header: 1, defval: "" });
+          if (!grid || grid.length < 2) continue;
+          const r0 = (grid[0] || []).map(x => String(x || "").trim());
+          const r1 = (grid[1] || []).map(x => String(x || "").trim());
+          let cId = -1, cName = -1, cPtoRem = -1, cPtoMax = -1, cUsed = -1, startR = 1;
+
+          r0.forEach((h, idx) => {
+            const hl = h.toLowerCase();
+            if (cId === -1 && /^(employee\s*id|emp.?id|emp.?code|id)$/.test(hl)) cId = idx;
+            else if (cName === -1 && /^(name|employee|employee\s*name|member)$/.test(hl)) cName = idx;
+          });
+
+          const ptoIdx = r0.findIndex(h => /^(paid\s*time\s*off|pto|annual\s*leave)$/i.test(h));
+          if (ptoIdx !== -1 && r1.length > ptoIdx) {
+            const sub0 = (r1[ptoIdx] || "").toLowerCase();
+            const sub1 = (r1[ptoIdx + 1] || "").toLowerCase();
+            if (sub0 === "remaining" && sub1 === "max") {
+              cPtoRem = ptoIdx; cPtoMax = ptoIdx + 1; startR = 2;
+            } else if (sub0 === "max" && sub1 === "remaining") {
+              cPtoMax = ptoIdx; cPtoRem = ptoIdx + 1; startR = 2;
+            } else {
+              for (let j = ptoIdx; j < Math.min(r1.length, ptoIdx + 4); j++) {
+                if (cPtoRem === -1 && r1[j].toLowerCase() === "remaining") cPtoRem = j;
+                if (cPtoMax === -1 && r1[j].toLowerCase() === "max") cPtoMax = j;
+              }
+              if (cPtoRem !== -1 && cPtoMax !== -1) startR = 2;
+            }
+          }
+
+          if (cPtoRem === -1 || cPtoMax === -1) {
+            r0.forEach((h, idx) => {
+              const hl = h.toLowerCase();
+              if (cUsed === -1 && /^(year\s*used|leave\s*used|pto\s*used|used)$/.test(hl)) cUsed = idx;
+              else if (cPtoMax === -1 && /^(annual\s*quota|quota|pto\s*max|max)$/.test(hl)) cPtoMax = idx;
+              else if (cPtoRem === -1 && /^(pto\s*remaining|remaining)$/.test(hl)) cPtoRem = idx;
+            });
+          }
+
+          if ((cId !== -1 || cName !== -1) && ((cPtoRem !== -1 && cPtoMax !== -1) || cUsed !== -1)) {
+            matchedGrid = grid; idCol = cId; nameCol = cName; ptoRemCol = cPtoRem; ptoMaxCol = cPtoMax; usedCol = cUsed; dataStartRow = startR;
+            break;
+          }
+        }
+
+        if (!matchedGrid) {
+          toast("Could not find Paid Time Off / Year Used columns with Employee ID or Name.", "warn");
+          return;
+        }
+
+        const updated = [], seenEmp = new Set();
+        for (let r = dataStartRow; r < matchedGrid.length; r++) {
+          const row = matchedGrid[r] || [];
+          const rawId = idCol !== -1 ? sanitizeText(row[idCol], 40) : "";
+          const rawName = nameCol !== -1 ? sanitizeText(row[nameCol], 100) : "";
+          if (!rawId && !rawName) continue;
+
+          let emp = null;
+          if (rawId) emp = employees.find(e => (e.empCode || "").trim().toLowerCase() === rawId.toLowerCase());
+          if (!emp && rawName) {
+            const kName = normMatchKey(rawName);
+            emp = employees.find(e => normMatchKey(e.name) === kName);
+          }
+          if (!emp || seenEmp.has(emp.id)) continue;
+
+          let targetUsed = null, nextQuota = null;
+          if (ptoMaxCol !== -1 && ptoRemCol !== -1) {
+            const pMax = parseFloat(row[ptoMaxCol]);
+            const pRem = parseFloat(row[ptoRemCol]);
+            if (Number.isFinite(pMax) && Number.isFinite(pRem)) {
+              nextQuota = round1(pMax);
+              targetUsed = Math.max(0, round1(pMax - pRem));
+            }
+          }
+          if (targetUsed === null && usedCol !== -1) {
+            const uVal = parseFloat(row[usedCol]);
+            if (Number.isFinite(uVal) && uVal >= 0) {
+              targetUsed = round1(uVal);
+              if (ptoMaxCol !== -1 && Number.isFinite(parseFloat(row[ptoMaxCol]))) {
+                nextQuota = round1(parseFloat(row[ptoMaxCol]));
+              }
+            }
+          }
+          if (targetUsed === null) continue;
+          seenEmp.add(emp.id);
+          updated.push(setYearUsedTarget(emp, yearNum, targetUsed, nextQuota));
+        }
+
+        if (!updated.length) {
+          toast("No matching team members found in the uploaded Leave Balance file.", "warn");
+          return;
+        }
+        await dbUpsertEmployeesBatch(updated);
+        toast(`Leave balances updated for ${updated.length} members (${yearNum})`);
+        renderOverview(box);
+      } catch (err) {
+        toast(safeErrMsg(err, "Leave balance import error."), "warn");
+      }
+    };
+    if (f.name.toLowerCase().endsWith(".csv")) rd.readAsText(f); else rd.readAsArrayBuffer(f);
   }
 
   /* ---- 2. MONTHLY MATRIX ---- */
@@ -4249,9 +4470,9 @@ const ATT = (() => {
                     </td>
                     ${mDates.map(d => {
                       const r = resolveStatus(emp, d), meta = STATUS_META[r.status];
-                      const cls = meta ? meta.mx : (r.source === "roster_work" ? "mx-RW" : "");
-                      const code = meta ? meta.code : (r.source === "roster_work" ? "W" : "·");
-                      const tip = r.status || (r.source === "roster_work" ? "Roster Working Override" : "Scheduled");
+                      const cls = meta ? meta.mx : "";
+                      const code = meta ? meta.code : "·";
+                      const tip = r.status || "Scheduled";
                       return `<td><button type="button" class="mx-cell-btn ${cls}" data-cell-emp="${esc(emp.id)}" data-cell-date="${d}" ${adm ? "" : 'disabled style="cursor:default"'} title="${esc(cleanMemberName(emp.name))} (${d}): ${esc(tip)}">${code}</button></td>`;
                     }).join("")}
                     <td class="mono-val" style="font-weight:700;color:var(--good)">${st.present}</td>
@@ -4322,8 +4543,8 @@ const ATT = (() => {
       const mCells = months.map(ym => computeLeaveDaysInRange(emp, `${ym}-01`, `${ym}-31`));
       const allDates = months.flatMap(ym => daysInMonth(ym));
       const st = computeEmployeeStatsForDates(emp, allDates);
-      const used = mCells.reduce((a, b) => a + b, 0);
-      const rem = Math.max(0, Number(emp.annualQuota || 20) - used);
+      const used = getYearUsed(emp, yearNum);
+      const rem = getYearRemaining(emp, yearNum);
       return { emp, mCells, st, used, rem };
     });
 
@@ -4365,7 +4586,7 @@ const ATT = (() => {
             <tbody>
               ${empRows.map(({ emp, mCells, st, used, rem }) => `
                 <tr class="clickable" data-y-emp="${esc(emp.id)}">
-                  <td><strong>${esc(emp.name)}</strong><div style="font-size:11px;color:var(--ink-faint)">${esc(emp.empCode)}</div></td>
+                  <td><strong>${esc(cleanMemberName(emp.name))}</strong><div style="font-size:11px;color:var(--ink-faint)">${esc(emp.empCode)}</div></td>
                   <td><span class="shift-badge">${esc(emp.shift)}</span></td>
                   ${mCells.map(v => `<td class="num mono-val" style="color:${v > 0 ? "var(--leave)" : "var(--ink-faint)"}">${v > 0 ? v : "·"}</td>`).join("")}
                   <td class="num mono-val" style="font-weight:700">${used}</td>
@@ -4411,11 +4632,11 @@ const ATT = (() => {
   function openEmployeeYearlyModal(empId) {
     const emp = employees.find(e => e.id === empId); if (!emp) return;
     const months = Array.from({ length: 12 }, (_, i) => `${yearNum}-${String(i + 1).padStart(2, "0")}`);
-    const used = computeLeaveDaysInRange(emp, `${yearNum}-01-01`, `${yearNum}-12-31`);
-    const rem = Math.max(0, Number(emp.annualQuota || 20) - used);
+    const used = getYearUsed(emp, yearNum);
+    const rem = getYearRemaining(emp, yearNum);
     const empLeaves = leaves.filter(l => l.empId === emp.id);
 
-    openGenericModal(`${emp.name} — ${yearNum} Summary`, `
+    openGenericModal(`${cleanMemberName(emp.name)} — ${yearNum} Summary`, `
       <div class="kpi-strip">
         <div class="mini-kpi"><span>Employee ID</span><strong>${esc(emp.empCode)}</strong></div>
         <div class="mini-kpi"><span>Shift</span><strong>${esc(emp.shift)}</strong></div>
@@ -4424,11 +4645,17 @@ const ATT = (() => {
       </div>
       <div class="table-scroll" style="margin-bottom:16px">
         <table class="ledger-table" style="min-width:520px;font-size:12px">
-          <thead><tr><th>Month</th><th class="num">Present</th><th class="num">Late</th><th class="num">Leave</th><th class="num">Absent</th><th class="num">Week Off</th><th class="num">Att%</th></tr></thead>
+          <thead><tr><th>Month</th><th class="num">Working</th><th class="num">Leave</th><th class="num">Week Off</th><th class="num">Att%</th></tr></thead>
           <tbody>
             ${months.map((ym, i) => {
-              const s = computeEmployeeStatsForDates(emp, daysInMonth(ym));
-              return `<tr><td><strong>${MONTH_NAMES[i]} ${yearNum}</strong></td><td class="num mono-val">${s.present}</td><td class="num mono-val">${s.late}</td><td class="num mono-val" style="color:var(--leave)">${s.onLeave}</td><td class="num mono-val" style="color:var(--danger)">${s.absent}</td><td class="num mono-val">${s.weekOff}</td><td class="num mono-val"><b>${s.attPct.toFixed(0)}%</b></td></tr>`;
+              const mDates = daysInMonth(ym);
+              const totalDays = mDates.length;
+              const weekOff = mDates.filter(d => isWeekOff(emp, d)).length;
+              const leave = round1(computeLeaveDaysInRange(emp, `${ym}-01`, `${ym}-31`));
+              const working = Math.max(0, round1(totalDays - weekOff - leave));
+              const sched = Math.max(0, totalDays - weekOff);
+              const attPct = sched > 0 ? Math.max(0, Math.min(100, (working / sched) * 100)) : 100;
+              return `<tr><td><strong>${MONTH_NAMES[i]} ${yearNum}</strong></td><td class="num mono-val" style="color:var(--good)">${working}</td><td class="num mono-val" style="color:var(--leave)">${leave}</td><td class="num mono-val">${weekOff}</td><td class="num mono-val"><b>${attPct.toFixed(0)}%</b></td></tr>`;
             }).join("")}
           </tbody>
         </table>
@@ -5006,15 +5233,18 @@ const ATT = (() => {
     }
   }
 
-  /* ---- 7. ROSTERS & DAYS OFF (Dedicated Import/Export + Monthly Matrix) ---- */
+  /* ---- 7. ROSTERS & DAYS OFF (RO-Only Engine + Multi-Sheet Excel Import) ---- */
   function parseRosterHeaderDate(val) {
-    if (val instanceof Date && !isNaN(val.getTime())) return val.toISOString().slice(0, 10);
     if (typeof val === "number" && val > 20000 && val < 80000) {
       return new Date(Math.round((val - 25569) * 864e5)).toISOString().slice(0, 10);
     }
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      return new Date(val.getTime() + 12 * 3600e3).toISOString().slice(0, 10);
+    }
     const s = String(val || "").trim();
     if (!s) return "";
-    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const isoPrefix = s.match(/^(\d{4}-\d{2}-\d{2})(?:[T\s].*)?$/);
+    if (isoPrefix) return isoPrefix[1];
     const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
     if (dmy) {
       const day = +dmy[1], mo = +dmy[2], yr = +dmy[3];
@@ -5029,28 +5259,39 @@ const ATT = (() => {
     return "";
   }
 
-  function findMemberByToken(token) {
+  function prevWeekdayBefore(workDateStr, offDowIdx) {
+    const dt = new Date(workDateStr + "T00:00:00Z");
+    const workDow = dt.getUTCDay();
+    let delta = (workDow - offDowIdx + 7) % 7;
+    if (delta === 0) delta = 7;
+    dt.setUTCDate(dt.getUTCDate() - delta);
+    return dt.toISOString().slice(0, 10);
+  }
+
+  function parseWeekdayIndex(val) {
+    const t = String(val || "").trim().toLowerCase();
+    if (!t || /^(roast?er.?off|week.?off|day.?off)$/.test(t)) return -1;
+    return DAY_ABBR.findIndex(d => t.startsWith(d.toLowerCase()));
+  }
+
+  function findMemberExact(token) {
     const raw = sanitizeText(token, 100);
     if (!raw) return null;
     const low = cleanMemberName(raw).toLowerCase();
+    const norm = normMatchKey(raw);
     return employees.find(e =>
-      (e.empCode && e.empCode.toLowerCase() === low) ||
-      (e.appName && e.appName.toLowerCase() === low) ||
-      cleanMemberName(e.name).toLowerCase() === low
-    ) || employees.find(e =>
-      cleanMemberName(e.name).toLowerCase().includes(low) ||
-      low.includes(cleanMemberName(e.name).toLowerCase())
+      (e.empCode && e.empCode.trim().toLowerCase() === low) ||
+      (e.appName && e.appName.trim().toLowerCase() === low) ||
+      cleanMemberName(e.name).toLowerCase() === low ||
+      (norm && normMatchKey(e.name) === norm)
     ) || null;
   }
 
   function classifyRosterToken(val) {
     const t = sanitizeText(val, 40).toUpperCase().replace(/\s+/g, " ");
     if (!t || t === "-" || t === "·" || t === ".") return null;
-    if (/^(RO|OFF|ROSTER OFF|DAY OFF|WEEK OFF|WO|O)$/.test(t) || /ROSTER\s*OFF|DAY\s*OFF|WEEK\s*OFF/.test(t)) {
+    if (/^(RO|ROSTER OFF|ROASTER OFF)$/.test(t) || /ROST?ER\s*OFF|ROAST?ER\s*OFF/.test(t)) {
       return { isOff: true, label: "Roster Off" };
-    }
-    if (/^(W|WORK|WORKING|WORKING DAY|P|PRESENT|ON|SHIFT|MON-FRI|SAT-WED)$/.test(t) || /WORKING/.test(t)) {
-      return { isOff: false, label: "Working Day" };
     }
     return null;
   }
@@ -5062,82 +5303,116 @@ const ATT = (() => {
     const rd = new FileReader();
     rd.onload = async ev => {
       try {
-        const wb = XLSX.read(ev.target.result, { type: f.name.endsWith(".csv") ? "string" : "array", cellDates: true });
-        const sheetName = wb.SheetNames.find(n => /roster/i.test(n)) || wb.SheetNames[0];
-        const grid = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: "" });
-        if (!grid.length || grid.length < 2) { toast("Roster sheet is empty", "warn"); return; }
-
-        const header = grid[0] || [];
-        const dateCols = [];
-        let nameCol = -1, idCol = -1, offCol = -1;
-        header.forEach((c, idx) => {
-          const ds = parseRosterHeaderDate(c);
-          if (ds) { dateCols.push({ idx, date: ds }); return; }
-          const h = String(c || "").trim().toLowerCase();
-          if (idCol === -1 && /^(id|emp.?id|emp.?code|code)$/.test(h)) idCol = idx;
-          else if (nameCol === -1 && /(name|employee|member|analyst|login|user)/.test(h)) nameCol = idx;
-          else if (offCol === -1 && /week.?off|day.?off/.test(h)) offCol = idx;
+        const wb = XLSX.read(ev.target.result, {
+          type: f.name.toLowerCase().endsWith(".csv") ? "string" : "array",
+          cellDates: false, cellStyles: false, cellNF: false, cellFormula: false
         });
-
-        if (!dateCols.length) { toast("No valid date columns found in row 1 of the file", "warn"); return; }
         const batch = [], seenKeys = new Set(), nowIso = new Date().toISOString();
-        let offCount = 0, workCount = 0;
+        let sheetHits = 0;
 
-        if (nameCol !== -1 || idCol !== -1) {
-          for (let r = 1; r < grid.length; r++) {
-            const row = grid[r] || [];
-            const emp = (idCol !== -1 && findMemberByToken(row[idCol])) || (nameCol !== -1 && findMemberByToken(row[nameCol]));
-            if (!emp) continue;
-            dateCols.forEach(({ idx, date }) => {
-              const cls = classifyRosterToken(row[idx]);
-              if (!cls) return;
-              const key = `${emp.id}|${date}`;
-              if (seenKeys.has(key)) return;
-              seenKeys.add(key);
-              roster[key] = { label: cls.label, isOff: cls.isOff };
-              if (cls.isOff) offCount++; else workCount++;
-              batch.push({ id: key, emp_id: emp.id, roster_date: date, label: cls.label, is_off: cls.isOff, updated_at: nowIso });
+        for (const sName of wb.SheetNames) {
+          const grid = XLSX.utils.sheet_to_json(wb.Sheets[sName], { header: 1, defval: "" });
+          if (!grid || grid.length < 2) continue;
+
+          let headerRowIdx = -1, dateCols = [];
+          for (let hr = 0; hr <= Math.min(1, grid.length - 1); hr++) {
+            const cols = [];
+            (grid[hr] || []).forEach((c, idx) => {
+              const ds = parseRosterHeaderDate(c);
+              if (ds) cols.push({ idx, date: ds });
             });
+            if (cols.length) { headerRowIdx = hr; dateCols = cols; break; }
           }
-        } else {
-          if (offCol === -1) offCol = dateCols[dateCols.length - 1].idx + 1;
-          const allDates = dateCols.map(x => x.date).sort();
-          for (let r = 1; r < grid.length; r++) {
-            const row = grid[r] || [];
-            const offDay = String(row[offCol] || "").trim().toLowerCase().slice(0, 3);
-            const offIdx = DAY_ABBR.findIndex(d => d.toLowerCase() === offDay);
-            if (offIdx === -1) continue;
-            dateCols.forEach(({ idx }) => {
-              const emp = findMemberByToken(row[idx]);
-              if (!emp) return;
-              allDates.forEach(ds => {
-                const isOff = new Date(ds + "T00:00:00Z").getUTCDay() === offIdx;
-                const label = isOff ? "Roster Off" : "Working Day";
-                const key = `${emp.id}|${ds}`;
+          if (!dateCols.length) continue;
+
+          const header = grid[headerRowIdx] || [];
+          let nameCol = -1, idCol = -1, offCol = -1;
+          header.forEach((c, idx) => {
+            const h = String(c || "").trim().toLowerCase();
+            if (idCol === -1 && /^(id|emp.?id|emp.?code|code)$/.test(h)) idCol = idx;
+            else if (nameCol === -1 && /(name|employee|member|analyst|login|user)/.test(h)) nameCol = idx;
+            else if (offCol === -1 && /roast?er.?off|rost?er.?off|week.?off|day.?off/.test(h)) offCol = idx;
+          });
+
+          let sheetAdded = 0;
+          if (nameCol !== -1 || idCol !== -1) {
+            for (let r = headerRowIdx + 1; r < grid.length; r++) {
+              const row = grid[r] || [];
+              const emp = (idCol !== -1 && findMemberExact(row[idCol])) || (nameCol !== -1 && findMemberExact(row[nameCol]));
+              if (!emp) continue;
+              dateCols.forEach(({ idx, date }) => {
+                const cls = classifyRosterToken(row[idx]);
+                if (!cls || !cls.isOff) return;
+                const key = `${emp.id}|${date}`;
                 if (seenKeys.has(key)) return;
                 seenKeys.add(key);
-                roster[key] = { label, isOff };
-                if (isOff) offCount++; else workCount++;
-                batch.push({ id: key, emp_id: emp.id, roster_date: ds, label, is_off: isOff, updated_at: nowIso });
+                batch.push({ id: key, emp_id: emp.id, roster_date: date, label: "Roster Off", is_off: true, updated_at: nowIso });
+                sheetAdded++;
               });
-            });
+            }
+          } else {
+            if (offCol === -1) {
+              for (let hr = 0; hr <= Math.min(2, grid.length - 1) && offCol === -1; hr++) {
+                (grid[hr] || []).forEach((c, idx) => {
+                  if (offCol === -1 && /roast?er.?off|rost?er.?off|week.?off|day.?off/i.test(String(c || "").trim())) offCol = idx;
+                });
+              }
+            }
+            const leadCellText = [grid[2]?.[0], grid[3]?.[0]].map(x => String(x || "").trim().toLowerCase()).join("|");
+            const looksLikeSummarySheet = /\b(check|leads counts|analyst counts)\b/.test(leadCellText) && offCol === -1;
+            if (looksLikeSummarySheet) continue;
+
+            if (offCol === -1) {
+              const cand = dateCols[dateCols.length - 1].idx + 1;
+              let weekdayHits = 0;
+              for (let r = headerRowIdx + 1; r < Math.min(grid.length, headerRowIdx + 20); r++) {
+                if (parseWeekdayIndex(grid[r]?.[cand]) !== -1) weekdayHits++;
+              }
+              if (weekdayHits >= 3) offCol = cand;
+            }
+            if (offCol === -1) continue;
+
+            for (let r = headerRowIdx + 1; r < grid.length; r++) {
+              const row = grid[r] || [];
+              const offIdx = parseWeekdayIndex(row[offCol]);
+              if (offIdx === -1) continue;
+              dateCols.forEach(({ idx, date: workDate }) => {
+                const emp = findMemberExact(row[idx]);
+                if (!emp) return;
+                const roDate = prevWeekdayBefore(workDate, offIdx);
+                const key = `${emp.id}|${roDate}`;
+                if (seenKeys.has(key)) return;
+                seenKeys.add(key);
+                batch.push({ id: key, emp_id: emp.id, roster_date: roDate, label: "Roster Off", is_off: true, updated_at: nowIso });
+                sheetAdded++;
+              });
+            }
           }
+          if (sheetAdded > 0) sheetHits++;
         }
 
-        if (!batch.length) { toast("No matching team members or roster status tokens (RO / W) found", "warn"); return; }
-        const firstDate = batch[0].roster_date;
-        if (firstDate && firstDate.slice(0, 7) !== monthStr) {
-          monthStr = firstDate.slice(0, 7);
-          yearNum = parseInt(monthStr.slice(0, 4), 10) || yearNum;
+        if (!batch.length) {
+          toast("No matching team members with Roster Off (RO / Roaster-off) found in workbook", "warn");
+          return;
+        }
+
+        const staleWorkKeys = Object.keys(roster).filter(k => roster[k] && !roster[k].isOff);
+        if (staleWorkKeys.length) await dbDeleteRosterKeys(staleWorkKeys);
+
+        batch.forEach(item => { roster[item.id] = { label: "Roster Off", isOff: true }; });
+        const latestYm = [...new Set(batch.map(b => b.roster_date.slice(0, 7)))].sort().pop();
+        if (latestYm) {
+          monthStr = latestYm;
+          yearNum = parseInt(latestYm.slice(0, 4), 10) || yearNum;
         }
         await dbUpsertRosterBatch(batch);
-        toast(`Roster imported: ${batch.length} cells (${offCount} Roster Off, ${workCount} Working)`);
+        toast(`Roster imported: ${batch.length} Roster Off (RO) entries across ${sheetHits} sheet(s)`);
         renderRosters(box);
       } catch (err) {
         toast(safeErrMsg(err, "Roster parse error."), "warn");
       }
     };
-    if (f.name.endsWith(".csv")) rd.readAsText(f); else rd.readAsArrayBuffer(f);
+    if (f.name.toLowerCase().endsWith(".csv")) rd.readAsText(f); else rd.readAsArrayBuffer(f);
   }
 
   function exportRosterWorkbook() {
@@ -5145,24 +5420,21 @@ const ATT = (() => {
     const list = filteredEmployees();
     const matrixRows = list.map(emp => {
       const row = { ID: emp.empCode, Name: cleanMemberName(emp.name), Role: roleLabel(emp.role), Shift: emp.shift };
-      let roCnt = 0, rwCnt = 0;
+      let roCnt = 0;
       mDates.forEach(d => {
         const ro = roster[`${emp.id}|${d}`];
         if (ro && ro.isOff) { row[d] = "RO"; roCnt++; }
-        else if (ro && !ro.isOff) { row[d] = "W"; rwCnt++; }
-        else row[d] = isWeekOff(emp, d) ? "WO" : "";
+        else row[d] = "";
       });
       row["Roster Off Days"] = roCnt;
-      row["Working Overrides"] = rwCnt;
       return row;
     });
 
     const summaryRows = list.map(emp => {
-      const roDates = [], rwDates = [];
+      const roDates = [];
       mDates.forEach(d => {
         const ro = roster[`${emp.id}|${d}`];
         if (ro && ro.isOff) roDates.push(d);
-        else if (ro && !ro.isOff) rwDates.push(d);
       });
       return {
         ID: emp.empCode,
@@ -5171,8 +5443,7 @@ const ATT = (() => {
         Shift: emp.shift,
         "Default Week Off": emp.weekOff,
         "Roster Off Count": roDates.length,
-        "Roster Off Dates": roDates.join(", "),
-        "Working Override Dates": rwDates.join(", ")
+        "Roster Off Dates": roDates.join(", ")
       };
     });
 
@@ -5180,20 +5451,20 @@ const ATT = (() => {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(safeExcelRows(matrixRows)), `Roster_${monthStr}`);
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(safeExcelRows(summaryRows)), "Roster_Days_Off");
     XLSX.writeFile(wb, `team-shammi-rosters-${monthStr}.xlsx`);
-    toast("Roster schedule & days off exported");
+    toast("Roster Off schedule exported");
   }
 
   function downloadRosterTemplate() {
     const mDates = daysInMonth(monthStr);
     const rows = employees.map(emp => {
       const row = { ID: emp.empCode, Name: cleanMemberName(emp.name), Shift: emp.shift };
-      mDates.forEach(d => { row[d] = isWeekOff(emp, d) ? "WO" : "W"; });
+      mDates.forEach(d => { row[d] = ""; });
       return row;
     });
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(safeExcelRows(rows)), "Roster_Schedule");
     XLSX.writeFile(wb, `roster-import-template-${monthStr}.xlsx`);
-    toast("Template downloaded (use RO = Roster Off, W = Working Day)");
+    toast("Template downloaded (enter RO for Roster Off dates)");
   }
 
   function renderRosters(box) {
@@ -5204,60 +5475,53 @@ const ATT = (() => {
     const mDates = daysInMonth(monthStr);
     const list = filteredEmployees();
 
-    let totalMonthOverrides = 0, totalMonthRosterOff = 0, totalMonthRosterWork = 0;
-    const todayRosterOff = [], todayRosterWork = [];
+    let totalMonthRosterOff = 0;
+    const todayRosterOff = [];
     employees.forEach(emp => {
       const roToday = roster[`${emp.id}|${d}`];
-      if (roToday) {
-        if (roToday.isOff) todayRosterOff.push({ name: cleanMemberName(emp.name), role: roleLabel(emp.role) });
-        else todayRosterWork.push({ name: cleanMemberName(emp.name), role: roleLabel(emp.role) });
+      if (roToday && roToday.isOff) {
+        todayRosterOff.push({ name: cleanMemberName(emp.name), role: roleLabel(emp.role) });
       }
     });
 
     const empRosterStats = list.map(emp => {
-      let roOff = 0, roWork = 0, defOff = 0;
-      const offDates = [], workDates = [];
+      let roOff = 0;
+      const offDates = [];
       mDates.forEach(dt => {
         const ro = roster[`${emp.id}|${dt}`];
-        if (ro) {
-          totalMonthOverrides++;
-          if (ro.isOff) { roOff++; totalMonthRosterOff++; offDates.push(dt); }
-          else { roWork++; totalMonthRosterWork++; workDates.push(dt); }
-        } else if (isWeekOff(emp, dt)) {
-          defOff++;
-        }
+        if (ro && ro.isOff) { roOff++; totalMonthRosterOff++; offDates.push(dt); }
       });
-      return { emp, roOff, roWork, defOff, offDates, workDates };
+      return { emp, roOff, offDates };
     });
 
-    const overrideList = empRosterStats.filter(x => x.offDates.length || x.workDates.length);
+    const overrideList = empRosterStats.filter(x => x.offDates.length);
 
     box.innerHTML = `
       <div class="figures cols-3">
         <div class="figure">
-          <div class="fig-label">Roster Overrides (${esc(monthStr)})</div>
-          <div class="fig-value">${totalMonthOverrides}</div>
-          <div class="fig-sub">${totalMonthRosterOff} Roster Off &middot; ${totalMonthRosterWork} Working Override</div>
+          <div class="fig-label">Roster Off Days (${esc(monthStr)})</div>
+          <div class="fig-value">${totalMonthRosterOff}</div>
+          <div class="fig-sub">${overrideList.length} member(s) with Roster Off</div>
         </div>
         <div class="figure ${todayRosterOff.length ? "hero-accent" : ""}">
           <div class="fig-label">Roster Off Today (${esc(d)})</div>
           <div class="fig-value" style="color:var(--rosteroff)">${todayRosterOff.length}</div>
           ${todayRosterOff.length
             ? `<div class="onleave-list">${todayRosterOff.map(item => `<span class="onleave-item"><span>${esc(item.name)}</span><span class="onleave-role">${esc(item.role)}</span></span>`).join("")}</div>`
-            : `<div class="fig-sub wrap-sub">No roster off overrides today</div>`}
+            : `<div class="fig-sub wrap-sub">No one on Roster Off today</div>`}
         </div>
         <div class="figure">
-          <div class="fig-label">Roster Working Today (${esc(d)})</div>
-          <div class="fig-value" style="color:var(--good)">${todayRosterWork.length}</div>
-          <div class="fig-sub wrap-sub">${todayRosterWork.length ? esc(todayRosterWork.map(x => `${x.name} (${x.role})`).join(", ")) : "Default shift schedule active"}</div>
+          <div class="fig-label">Members with Roster Off (${esc(monthStr)})</div>
+          <div class="fig-value" style="color:var(--rosteroff)">${overrideList.length}</div>
+          <div class="fig-sub">Total scheduled team size: ${list.length}</div>
         </div>
       </div>
 
       <div class="ledger-section">
         <div class="section-head">
           <div>
-            <h3>Monthly Roster &amp; Days Off Schedule</h3>
-            <p class="deck">${adm ? "Import Excel/CSV (RO = Roster Off, W = Working) or click any day cell to update." : "Rostered working days and days off synced to Monthly & Overview."}</p>
+            <h3>Monthly Roster Off Schedule</h3>
+            <p class="deck">${adm ? "Import Excel/CSV (Roaster-off computes previous week RO) or click any day cell to set RO." : "Roster Off (RO) days synced to Monthly & Overview."}</p>
           </div>
           <div class="head-actions">
             <button class="btn btn-sm" id="roPrev">&lsaquo; Prev</button>
@@ -5273,7 +5537,7 @@ const ATT = (() => {
           <div class="att-toolbar">
             <div class="search-box" style="flex:1;min-width:180px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg><input type="text" id="roSearchInp" placeholder="Filter team member…" value="${esc(search)}"></div>
             <select class="att-select" id="roShiftSel"><option value="all" ${shiftFilter === "all" ? "selected" : ""}>All Shifts</option><option value="Mon-Fri" ${shiftFilter === "Mon-Fri" ? "selected" : ""}>Mon-Fri</option><option value="Sat-Wed" ${shiftFilter === "Sat-Wed" ? "selected" : ""}>Sat-Wed</option></select>
-            <span style="font-size:11.5px;color:var(--ink-faint)">Codes: <b>RO</b> Roster Off · <b>W</b> Roster Working · <b>WO</b> Default Shift Off</span>
+            <span style="font-size:11.5px;color:var(--ink-faint)">Code: <b>RO</b> = Roster Off</span>
           </div>
           <div class="matrix-wrap">
             <table class="matrix-table">
@@ -5281,11 +5545,11 @@ const ATT = (() => {
                 <tr>
                   <th class="sticky-col">Member (Role &middot; Shift)</th>
                   ${mDates.map(dt => { const dd = new Date(dt + "T00:00:00Z").getUTCDay(); return `<th>${dt.slice(8)}<br><span style="font-weight:500;opacity:.75">${DAY_ABBR[dd][0]}</span></th>`; }).join("")}
-                  <th>RO</th><th>Work</th><th>WO</th>
+                  <th>RO</th>
                 </tr>
               </thead>
               <tbody>
-                ${empRosterStats.map(({ emp, roOff, roWork, defOff }) => `
+                ${empRosterStats.map(({ emp, roOff }) => `
                   <tr>
                     <td class="sticky-col">
                       <div style="font-weight:700;font-size:12.5px">${esc(cleanMemberName(emp.name))}</div>
@@ -5293,15 +5557,13 @@ const ATT = (() => {
                     </td>
                     ${mDates.map(dt => {
                       const ro = roster[`${emp.id}|${dt}`];
-                      let cls = "", code = "·", tip = "Default Working Day";
-                      if (ro && ro.isOff) { cls = "mx-RO"; code = "RO"; tip = ro.label || "Roster Off"; }
-                      else if (ro && !ro.isOff) { cls = "mx-RW"; code = "W"; tip = ro.label || "Roster Working Override"; }
-                      else if (isWeekOff(emp, dt)) { cls = "mx-WO"; code = "WO"; tip = "Default Shift Week Off"; }
+                      const isRo = !!(ro && ro.isOff);
+                      const cls = isRo ? "mx-RO" : "";
+                      const code = isRo ? "RO" : "·";
+                      const tip = isRo ? "Roster Off (RO)" : "Not Roster Off";
                       return `<td><button type="button" class="mx-cell-btn ${cls}" data-ro-emp="${esc(emp.id)}" data-ro-date="${dt}" ${adm ? "" : 'disabled style="cursor:default"'} title="${esc(cleanMemberName(emp.name))} (${dt}): ${esc(tip)}">${code}</button></td>`;
                     }).join("")}
                     <td class="mono-val" style="font-weight:700;color:var(--rosteroff)">${roOff}</td>
-                    <td class="mono-val" style="font-weight:700;color:var(--good)">${roWork}</td>
-                    <td class="mono-val" style="color:var(--weekoff)">${defOff}</td>
                   </tr>`).join("")}
               </tbody>
             </table>
@@ -5312,27 +5574,27 @@ const ATT = (() => {
       <div class="ledger-section" style="margin-bottom:0">
         <div class="section-head">
           <div>
-            <h3>Roster Days Off Summary (${esc(monthStr)})</h3>
-            <p class="deck">Custom Roster Off &amp; swapped Working dates imported or edited for this month.</p>
+            <h3>Roster Off Summary (${esc(monthStr)})</h3>
+            <p class="deck">All Roster Off (RO) dates imported or edited for this month.</p>
           </div>
         </div>
         ${overrideList.length === 0 ? `
           <div class="composed-empty">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-            <strong>No roster overrides for ${esc(monthStr)}</strong>
-            <span>${adm ? "Click <b>Import Roster XLSX</b> or click any day cell above to assign updated roaster days or days off." : "Default Mon-Fri and Sat-Wed shift week-offs apply for this month."}</span>
+            <strong>No Roster Off (RO) dates for ${esc(monthStr)}</strong>
+            <span>${adm ? "Click <b>Import Roster XLSX</b> or click any day cell above to set Roster Off (RO)." : "No Roster Off overrides recorded for this month."}</span>
           </div>` : `
           <div class="table-scroll">
             <table class="ledger-table">
-              <thead><tr><th>Member</th><th>Role</th><th>Default Shift</th><th>Roster Off Dates</th><th>Working Override Dates</th>${adm ? "<th>Actions</th>" : ""}</tr></thead>
+              <thead><tr><th>Member</th><th>Role</th><th>Default Shift</th><th>Roster Off Dates (RO)</th><th class="num">Total RO</th>${adm ? "<th>Actions</th>" : ""}</tr></thead>
               <tbody>
-                ${overrideList.map(({ emp, offDates, workDates }) => `
+                ${overrideList.map(({ emp, offDates }) => `
                   <tr>
                     <td><strong>${esc(cleanMemberName(emp.name))}</strong><div style="font-size:11px;color:var(--ink-faint)">${esc(emp.empCode)}</div></td>
                     <td><span class="loc-tag">${esc(roleLabel(emp.role))}</span></td>
                     <td><span class="shift-badge">${esc(emp.shift)}</span></td>
-                    <td>${offDates.length ? offDates.map(dt => `<span class="code-badge">${esc(dt)}</span>`).join(" ") : `<span style="font-size:11.5px;color:var(--ink-faint)">None</span>`}</td>
-                    <td>${workDates.length ? workDates.map(dt => `<span class="pill good" style="margin:1px 2px">${esc(dt)}</span>`).join(" ") : `<span style="font-size:11.5px;color:var(--ink-faint)">None</span>`}</td>
+                    <td>${offDates.map(dt => `<span class="code-badge">${esc(dt)}</span>`).join(" ")}</td>
+                    <td class="num mono-val" style="font-weight:700;color:var(--rosteroff)">${offDates.length}</td>
                     ${adm ? `<td><button class="btn btn-sm btn-danger" data-ro-clear-emp="${esc(emp.id)}">Clear Month</button></td>` : ""}
                   </tr>`).join("")}
               </tbody>
@@ -5363,40 +5625,39 @@ const ATT = (() => {
 
       const clrMonthBtn = document.getElementById("roClearMonthBtn");
       if (clrMonthBtn) clrMonthBtn.onclick = async () => {
-        if (!(await requireAdmin(`clear all roster overrides for ${monthStr}`))) return;
+        if (!(await requireAdmin(`clear all Roster Off entries for ${monthStr}`))) return;
         const keys = Object.keys(roster).filter(k => k.split("|")[1]?.startsWith(monthStr));
-        if (!keys.length) { toast(`No roster overrides in ${monthStr}`, "warn"); return; }
-        if (!confirm(`Clear all ${keys.length} roster overrides for ${monthStr}?`)) return;
+        if (!keys.length) { toast(`No Roster Off entries in ${monthStr}`, "warn"); return; }
+        if (!confirm(`Clear all ${keys.length} Roster Off entries for ${monthStr}?`)) return;
         await dbDeleteRosterKeys(keys);
-        toast(`Cleared ${monthStr} roster overrides`);
+        toast(`Cleared ${monthStr} Roster Off entries`);
         renderRosters(box);
       };
 
       box.querySelectorAll("[data-ro-clear-emp]").forEach(b => b.onclick = async () => {
         const emp = employees.find(x => x.id === b.dataset.roClearEmp); if (!emp) return;
-        if (!(await requireAdmin(`clear roster overrides for ${cleanMemberName(emp.name)}`))) return;
+        if (!(await requireAdmin(`clear Roster Off entries for ${cleanMemberName(emp.name)}`))) return;
         const keys = Object.keys(roster).filter(k => k.startsWith(`${emp.id}|${monthStr}`));
         if (!keys.length) return;
-        if (!confirm(`Clear ${keys.length} roster override(s) for ${cleanMemberName(emp.name)} in ${monthStr}?`)) return;
+        if (!confirm(`Clear ${keys.length} Roster Off date(s) for ${cleanMemberName(emp.name)} in ${monthStr}?`)) return;
         await dbDeleteRosterKeys(keys);
-        toast("Member roster cleared");
+        toast("Member Roster Off cleared");
         renderRosters(box);
       });
 
       box.querySelectorAll("[data-ro-emp]").forEach(btn => btn.onclick = async () => {
         const emp = employees.find(x => x.id === btn.dataset.roEmp), dt = btn.dataset.roDate;
         if (!emp) return;
-        if (!(await requireAdmin(`update roster for ${cleanMemberName(emp.name)} on ${dt}`))) return;
+        if (!(await requireAdmin(`update Roster Off for ${cleanMemberName(emp.name)} on ${dt}`))) return;
         const key = `${emp.id}|${dt}`;
         const cur = roster[key];
-        const curVal = cur ? (cur.isOff ? "off" : "work") : "clear";
-        openGenericModal(`Update Roster — ${cleanMemberName(emp.name)} (${dt})`, `
+        const curVal = (cur && cur.isOff) ? "off" : "clear";
+        openGenericModal(`Update Roster Off — ${cleanMemberName(emp.name)} (${dt})`, `
           <div class="field">
-            <label>Roster Override</label>
+            <label>Roster Off Status</label>
             <select id="roDayModeSel">
-              <option value="clear" ${curVal === "clear" ? "selected" : ""}>Default Shift (${esc(emp.shift)} &bull; Off: ${esc(emp.weekOff)})</option>
-              <option value="off" ${curVal === "off" ? "selected" : ""}>Roster Off (Day Off)</option>
-              <option value="work" ${curVal === "work" ? "selected" : ""}>Working Day (Override Week Off)</option>
+              <option value="clear" ${curVal === "clear" ? "selected" : ""}>Clear (Not Roster Off)</option>
+              <option value="off" ${curVal === "off" ? "selected" : ""}>RO &mdash; Roster Off</option>
             </select>
           </div>`,
           async () => {
@@ -5404,13 +5665,11 @@ const ATT = (() => {
             if (val === "clear") {
               await dbDeleteRosterKeys([key]);
             } else {
-              const isOff = val === "off";
-              const label = isOff ? "Roster Off" : "Working Day";
-              roster[key] = { label, isOff };
-              await dbUpsertRosterBatch([{ id: key, emp_id: emp.id, roster_date: dt, label, is_off: isOff, updated_at: new Date().toISOString() }]);
+              roster[key] = { label: "Roster Off", isOff: true };
+              await dbUpsertRosterBatch([{ id: key, emp_id: emp.id, roster_date: dt, label: "Roster Off", is_off: true, updated_at: new Date().toISOString() }]);
             }
             closeGenericModal();
-            toast(`Roster updated for ${dt}`);
+            toast(`Roster Off updated for ${dt}`);
             renderRosters(box);
           },
           () => { enhanceAllSelects(document.getElementById("genericModal")); });
