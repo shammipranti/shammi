@@ -2066,6 +2066,7 @@ function isSpecialistMember(name, role) {
 
 function computeLegacyDashboardData(opts = {}) {
   const scope = opts.scope || "global";
+  const isGlobal = scope !== "internal";
   const d = STATE.data || { people: [], prod: [], mis: [] };
   const hasLegacy = (d.prod || []).some(r => r.platform !== "IPA");
   const internalSet = scope === "internal" ? getInternalNameSet() : null;
@@ -2079,8 +2080,8 @@ function computeLegacyDashboardData(opts = {}) {
     return normLoc((peopleByName[name] || {}).loc) === STATE.loc;
   };
 
-  const legProdAll = (d.prod || []).filter(r => (!hasLegacy || r.platform !== "IPA") && inRange(r.date));
-  const legMisAll = (d.mis || []).filter(m => (!hasLegacy || m.platform !== "IPA") && inRange(m.date));
+  const legProdAll = (d.prod || []).filter(r => (!hasLegacy || r.platform !== "IPA") && (!isGlobal || r.sheetScope !== "internal") && inRange(r.date));
+  const legMisAll = (d.mis || []).filter(m => (!hasLegacy || m.platform !== "IPA") && (!isGlobal || m.sheetScope !== "internal") && inRange(m.date));
 
   const misPtsByDayAnalyst = new Map();
   legMisAll.forEach(m => {
@@ -2092,8 +2093,9 @@ function computeLegacyDashboardData(opts = {}) {
   const popDayMap = new Map();
   legProdAll.forEach(r => {
     const key = r.date + "|" + r.name;
-    if (!popDayMap.has(key)) popDayMap.set(key, { date: r.date, name: r.name, loc: normLoc(r.loc || (peopleByName[r.name] || {}).loc), tl: r.tl || (peopleByName[r.name] || {}).tl || "", prod: 0, possible: 0, errorPoints: 0, hasErrorPoints: false, errWeighted: 0, hasErrorRate: false });
+    if (!popDayMap.has(key)) popDayMap.set(key, { date: r.date, name: r.name, loc: normLoc(r.loc || (peopleByName[r.name] || {}).loc), tl: r.tl || (peopleByName[r.name] || {}).tl || "", sheetScope: r.sheetScope || "global", prod: 0, possible: 0, errorPoints: 0, hasErrorPoints: false, errWeighted: 0, hasErrorRate: false });
     const b = popDayMap.get(key);
+    if (r.sheetScope === "internal") b.sheetScope = "internal";
     b.prod += (Number(r.productivity) || 0);
     if (r.possible > 0) b.possible += Number(r.possible);
     if (r.hasErrorPoints) { b.errorPoints += Number(r.errorPoints) || 0; b.hasErrorPoints = true; }
@@ -2116,7 +2118,7 @@ function computeLegacyDashboardData(opts = {}) {
   const popMedScore = medianArr(popAnalystDays.map(x => x.rowScore));
 
   // Scope filter (location + internal vs global)
-  const scopedDayRows = allDayRows.filter(r => matchLoc(r.loc, r.name) && (!internalSet || internalSet.has(normLoginKey(r.name))));
+  const scopedDayRows = allDayRows.filter(r => matchLoc(r.loc, r.name) && (!internalSet || r.sheetScope === "internal" || internalSet.has(normLoginKey(r.name))));
   const scopedAnalystDays = scopedDayRows.filter(r => !r.isSpec);
 
   const byA = new Map();
@@ -2804,12 +2806,19 @@ function mxRenderDetailEmpty() {
   box.innerHTML = `<div class="empty-note"><strong>Inspect any mistake variable.</strong><br>Click a <span class="dot" style="background:var(--accent)"></span> green bar for history, a <span class="dot" style="background:var(--info)"></span> blue bar for people affected, or click any table row.</div>`;
 }
 
+function matchMisMode(m) {
+  const hasLegacy = ((STATE.data && STATE.data.prod) || []).some(r => r.platform !== "IPA");
+  if (STATE.dashMode === "ipa") return m.platform === "IPA";
+  if (STATE.dashMode === "internal") return !hasLegacy || m.platform !== "IPA";
+  return (!hasLegacy || m.platform !== "IPA") && m.sheetScope !== "internal";
+}
+
 function mxShowDetail(v, mode) {
   mxVar = v; mxMode = mode;
   const box = document.getElementById("mxDetail"); if (!box || !MX.labels.length) return;
   const i = MX.labels.indexOf(v); if (i < 0) return;
   const count = MX.mvSorted[i][1];
-  const recs = STATE.data.mis.filter(m => m.variable === v && m.date >= STATE.start && m.date <= STATE.end && MX.names.has(m.name)).sort((a, b) => b.date.localeCompare(a.date));
+  const recs = STATE.data.mis.filter(m => m.variable === v && m.date >= STATE.start && m.date <= STATE.end && MX.names.has(m.name) && matchMisMode(m)).sort((a, b) => b.date.localeCompare(a.date));
   let body;
   if (mode === "people") {
     const byName = {}; recs.forEach(m => { byName[m.name] = (byName[m.name] || 0) + 1; });
@@ -2828,11 +2837,11 @@ VIEWS.matrix = (el, rows) => {
   const totalErr = rows.reduce((s, r) => s + r.errors, 0);
   const th = deepChartTheme();
   const mvMap = {};
-  STATE.data.mis.forEach(m => { if (m.date >= STATE.start && m.date <= STATE.end && names.has(m.name)) mvMap[m.variable] = (mvMap[m.variable] || 0) + 1; });
+  STATE.data.mis.forEach(m => { if (m.date >= STATE.start && m.date <= STATE.end && names.has(m.name) && matchMisMode(m)) mvMap[m.variable] = (mvMap[m.variable] || 0) + 1; });
   const mvSorted = Object.entries(mvMap).sort((a, b) => b[1] - a[1]);
   const labels = mvSorted.map(([v]) => v);
   const shares = mvSorted.map(([, c]) => (c / (totalErr || 1)) * 100);
-  const pplCounts = mvSorted.map(([v]) => new Set(STATE.data.mis.filter(m => m.variable === v && m.date >= STATE.start && m.date <= STATE.end && names.has(m.name)).map(m => m.name)).size);
+  const pplCounts = mvSorted.map(([v]) => new Set(STATE.data.mis.filter(m => m.variable === v && m.date >= STATE.start && m.date <= STATE.end && names.has(m.name) && matchMisMode(m)).map(m => m.name)).size);
   const impacts = pplCounts.map(p => (p / (rows.length || 1)) * 100);
   MX = { labels, mvSorted, names };
 
@@ -2901,13 +2910,14 @@ function periodInfo() {
   const f = d => { const dt = new Date(d + "T00:00:00"); return isNaN(dt) ? d : dt.toLocaleDateString("en-US", { month: "short", day: "numeric" }); };
   return { dates, label: "Period (" + (dates.length ? f(dates[0]) + " – " + f(dates[dates.length - 1]) : "—") + ")" };
 }
-function memberDailySeries(name, platformFilter = "") {
+function memberDailySeries(name, platformFilter = "", scopeFilter = "") {
   const d = STATE.data || { prod: [], mis: [] }, map = {};
   const hasLegacy = (d.prod || []).some(r => r.platform !== "IPA");
   const isIpa = platformFilter === "IPA";
   const matchPlat = r => platformFilter ? r.platform === platformFilter : (!hasLegacy || r.platform !== "IPA");
+  const matchScope = r => scopeFilter === "global" ? r.sheetScope !== "internal" : true;
   d.prod.forEach(r => {
-    if (r.name === name && matchPlat(r) && r.date >= STATE.start && r.date <= STATE.end) {
+    if (r.name === name && matchPlat(r) && matchScope(r) && r.date >= STATE.start && r.date <= STATE.end) {
       const e = map[r.date] || (map[r.date] = { date: r.date, prod: 0, possible: 0, errorPoints: 0, hasErrorPoints: false, errWeighted: 0, rateRows: 0, errRateSum: 0, hasErrorRate: false, finalScoreSum: 0, tasks: 0, misPts: 0 });
       e.prod += (Number(r.productivity) || 0);
       e.tasks += (r.tasks || 0);
@@ -2921,7 +2931,7 @@ function memberDailySeries(name, platformFilter = "") {
     }
   });
   d.mis.forEach(m => {
-    if (m.name === name && matchPlat(m) && m.date >= STATE.start && m.date <= STATE.end) {
+    if (m.name === name && matchPlat(m) && matchScope(m) && m.date >= STATE.start && m.date <= STATE.end) {
       const e = map[m.date] || (map[m.date] = { date: m.date, prod: 0, possible: 0, errorPoints: 0, hasErrorPoints: false, errWeighted: 0, rateRows: 0, errRateSum: 0, hasErrorRate: false, finalScoreSum: 0, tasks: 0, misPts: 0 });
       e.misPts += (Number(m.errorPoints) || 1);
     }
@@ -3079,14 +3089,15 @@ function openPerson(person) {
   destroyDrawerCharts();
   const isIpaCtx = STATE.view === "overview" && STATE.dashMode === "ipa";
   const platFilter = isIpaCtx ? "IPA" : "";
+  const scopeFilter = isIpaCtx ? "ipa" : (STATE.view === "overview" && STATE.dashMode === "internal" ? "internal" : "global");
   const drawer = document.getElementById("detailDrawerModal");
   drawer.querySelector(".drawer-panel").classList.toggle("wide", STATE.mode === "monthly");
   document.getElementById("drawerAvatar").textContent = getInitials(person.name);
   document.getElementById("drawerName").textContent = person.name;
   document.getElementById("drawerRoleMeta").innerHTML = `<span class="loc-tag">${person.role === "spec" ? "Specialist" : "Analyst"}</span>${dispLoc(person.loc) ? " &bull; " + dispLoc(person.loc) : ""}${isIpaCtx ? ' <span class="loc-tag">IPA</span>' : ""}`;
-  DRAWER.person = person; DRAWER.period = periodInfo(); DRAWER.series = memberDailySeries(person.name, platFilter);
+  DRAWER.person = person; DRAWER.period = periodInfo(); DRAWER.series = memberDailySeries(person.name, platFilter, scopeFilter);
   const hasLegacy = ((STATE.data && STATE.data.prod) || []).some(r => r.platform !== "IPA");
-  DRAWER.mistakes = (STATE.data.mis || []).filter(m => m.name === person.name && (platFilter ? m.platform === platFilter : (!hasLegacy || m.platform !== "IPA")) && m.date >= STATE.start && m.date <= STATE.end);
+  DRAWER.mistakes = (STATE.data.mis || []).filter(m => m.name === person.name && (platFilter ? m.platform === platFilter : (!hasLegacy || m.platform !== "IPA")) && (scopeFilter === "global" ? m.sheetScope !== "internal" : true) && m.date >= STATE.start && m.date <= STATE.end);
   DRAWER.deleted = getDeleted(person.name); DRAWER.catFilter = ""; DRAWER.range = splitWeeks(); refreshDrawerCats();
   const dashRef = isIpaCtx
     ? computeIpaDashboardData()
@@ -3275,7 +3286,9 @@ async function importWorkbook(arrayBuffer) {
       if (!isProd && !isMis) continue;
       setImportProgress(60, `Processing "${n}"…`);
       await new Promise(r => setTimeout(r, 20));
-      const platform = t.includes("ipa") ? "IPA" : "Legacy";
+      const isIpa = t.includes("ipa");
+      const platform = isIpa ? "IPA" : "Legacy";
+      const sheetScope = isIpa ? "ipa" : (t.includes("internal") ? "internal" : "global");
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: "" }); wb.Sheets[n] = null;
       rows.forEach(r => {
         const name = cell(r, "analyst_login", "name").toLowerCase();
@@ -3298,19 +3311,30 @@ async function importWorkbook(arrayBuffer) {
             hasErrorRate: erStr !== "",
             finalScore: fsStr !== "" ? (parseFloat(fsStr) || 0) : 0,
             hasFinalScore: fsStr !== "",
-            platform, loc, tasks: parseFloat(cell(r, "total_tasks")) || 0
+            platform, sheetScope, loc, tasks: parseFloat(cell(r, "total_tasks")) || 0
           });
         } else {
           const mepStr = cell(r, "error_points");
           const mepNum = mepStr !== "" ? parseFloat(mepStr) : 1;
           if (platform === "IPA" && mepStr !== "" && Number.isFinite(mepNum) && mepNum <= 0) return;
-          mis.push({ name, date, tl, variable: cell(r, "variable", "task_type", "mistake_area") || "Other", restaurant: cell(r, "Unit Name", "restaurant") || "Unknown", order: cell(r, "order_url") || "", errorPoints: Number.isFinite(mepNum) ? mepNum : 1, platform, loc });
+          mis.push({ name, date, tl, variable: cell(r, "variable", "task_type", "mistake_area") || "Other", restaurant: cell(r, "Unit Name", "restaurant") || "Unknown", order: cell(r, "order_url") || "", errorPoints: Number.isFinite(mepNum) ? mepNum : 1, platform, sheetScope, loc });
         }
         bump(s.loc, loc); bump(s.tl, tl); bump(s.am, cell(r, "Concerning AM", "assistant_manager", "am").toLowerCase());
       });
       if (isProd) prodSheetCount++; else misSheetCount++;
     }
     if (!prodSheetCount || !prod.length) { hideImportOverlay(); toast("Missing Productivity data sheet", "warn"); return; }
+    const globalLegacyProdNames = new Set(prod.filter(r => r.platform === "Legacy" && r.sheetScope !== "internal").map(r => r.name));
+    const internalLegacyProdNames = new Set(prod.filter(r => r.platform === "Legacy" && r.sheetScope === "internal").map(r => r.name));
+    const internalLegacyMisNames = new Set(mis.filter(m => m.platform === "Legacy" && m.sheetScope === "internal").map(m => m.name));
+    const cleanMis = [];
+    mis.forEach(m => {
+      if (m.platform === "Legacy" && m.sheetScope !== "internal" && globalLegacyProdNames.size > 0 && !globalLegacyProdNames.has(m.name)) {
+        if (internalLegacyMisNames.has(m.name)) return;
+        if (internalLegacyProdNames.has(m.name)) { cleanMis.push({ ...m, sheetScope: "internal" }); return; }
+      }
+      cleanMis.push(m);
+    });
     const people = [], seen = new Set();
     const pushPerson = (name, src) => {
       if (!name || seen.has(name)) return; seen.add(name);
@@ -3320,10 +3344,10 @@ async function importWorkbook(arrayBuffer) {
       people.push({ id: "p" + name.replace(/[^a-z0-9]/g, "").slice(0, 12), name, role: desig.includes("specialist") ? "spec" : "analyst", am: src.am || "", tl: src.tl || "", loc: normLoc(src.loc), home });
     };
     if (dbRows) dbRows.forEach(r => { const name = cell(r, "User ID", "name", "analyst_login").toLowerCase(); if (name && !excludeSet.has(name)) pushPerson(name, { desig: cell(r, "Designation", "role"), am: cell(r, "Concerning AM", "assistant_manager", "am").toLowerCase(), tl: cell(r, "Team", "team_lead", "tl").toLowerCase(), loc: cell(r, "Location", "location"), home: cell(r, "System", "home_system") || "Legacy" }); });
-    new Set([...prod.map(r => r.name), ...mis.map(r => r.name)]).forEach(name => { if (!excludeSet.has(name)) { const s = stats[name] || { tl: {}, am: {}, loc: {} }; pushPerson(name, { tl: top(s.tl), am: top(s.am), loc: top(s.loc) }); } });
+    new Set([...prod.map(r => r.name), ...cleanMis.map(r => r.name)]).forEach(name => { if (!excludeSet.has(name)) { const s = stats[name] || { tl: {}, am: {}, loc: {} }; pushPerson(name, { tl: top(s.tl), am: top(s.am), loc: top(s.loc) }); } });
     people.forEach(p => { const s = stats[p.name] || { tl: {}, am: {}, loc: {} }; if (!p.tl) p.tl = top(s.tl); if (!p.am) p.am = top(s.am); if (!p.loc) p.loc = normLoc(top(s.loc)); });
     const valid = new Set(people.map(p => p.name));
-    const data = { people, prod: prod.filter(r => valid.has(r.name)), mis: mis.filter(r => valid.has(r.name)), builtIn: false };
+    const data = { people, prod: prod.filter(r => valid.has(r.name)), mis: cleanMis.filter(r => valid.has(r.name)), builtIn: false };
     const ds = [...new Set(data.prod.map(r => r.date))].sort();
     if (ds.length) { STATE.fullStart = STATE.start = ds[0]; STATE.fullEnd = STATE.end = ds[ds.length - 1]; startDate.value = STATE.start; endDate.value = STATE.end; }
     STATE.loc = "all"; STATE.data = data; refreshLocFilter(); detectMode(); render();
