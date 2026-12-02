@@ -2326,17 +2326,18 @@ function computeIpaDashboardData() {
         am: p.am || "",
         tl: r.tl || p.tl || "",
         home: p.home || "IPA",
-        daysProd: [], daysScore: [], daysEr: [], possibleSum: 0, errPtsSum: 0, taskSum: 0, days: 0, rows: []
+        daysProd: [], daysScore: [], daysEr: [], dateSet: new Set(), possibleSum: 0, errPtsSum: 0, taskSum: 0, days: 0, rows: []
       };
       byA.set(r.name, bucket);
     }
     bucket.daysProd.push(m.prod);
     bucket.daysScore.push(m.rowScore);
     bucket.daysEr.push(m.errFrac);
+    bucket.dateSet.add(r.date);
     bucket.possibleSum += m.possible;
     bucket.errPtsSum += m.errPts;
     bucket.taskSum += (r.tasks || 0);
-    bucket.days++;
+    bucket.days = bucket.dateSet.size;
     bucket.rows.push(r);
 
     if (!dayR1Map.has(r.date)) dayR1Map.set(r.date, []);
@@ -2452,23 +2453,16 @@ VIEWS.overview = (el) => {
     : computeLegacyDashboardData({ scope: isInternal ? "internal" : "global" });
 
   const analysts = dash.analysts;
-  const topSpec = dash.topSpec;
   const tops = analysts[0];
   const totalErr = dash.totalErr;
-  const totalTasks = dash.totalTasks || 0;
   const kpiProd = dash.kpiProd;
   const kpiEr = dash.kpiEr;
-  const overallErrSub = dash.overallErrPct || 0;
   const kpiScore = dash.kpiScore;
-  const popMedScore = dash.popMedScore || 0;
-  const analystDaysCount = dash.analystDaysCount || 0;
   const dailyProd = dash.dailyProd;
   const dailyEr = dash.dailyEr;
   const dailyScore = dash.dailyScore;
   const dailyErrCounts = dash.dailyErrCounts;
   const varSorted = dash.varSorted;
-  const fmtDelta = d => `${d >= 0 ? "+" : ""}${fmt(d)}`;
-  const deltaColor = d => d >= 0 ? "var(--good)" : "var(--danger)";
 
   const chev = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 18l6-6-6-6"/></svg>`;
   const starIco = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2z"/></svg>`;
@@ -2480,7 +2474,7 @@ VIEWS.overview = (el) => {
       ${isIpa ? `<div class="stat hide-m"><span class="sl">Total Tasks</span><span class="sv num">${(p.tasks || 0).toLocaleString()}</span></div>` : ""}
       <div class="stat hide-m"><span class="sl">Median Prod</span><span class="sv num">${fmt(p.mp)}</span></div>
       <div class="stat hide-s"><span class="sl">Error Rate</span><span class="sv num">${p.er.toFixed(2)}%</span></div>
-      <div class="stat"><span class="sl">Final Score</span><span class="sv num">${fmt(p.score)} <small style="font-size:11px;font-weight:700;color:${deltaColor(p.deltaScore ?? (p.score - popMedScore))}">${fmtDelta(p.deltaScore ?? (p.score - popMedScore))}</small></span></div>
+      <div class="stat"><span class="sl">Final Score</span><span class="sv num">${fmt(p.score)}</span></div>
       <div class="chev">${chev}</div>
     </div>`;
 
@@ -2503,31 +2497,26 @@ VIEWS.overview = (el) => {
         <div class="figure">
           <div class="fig-label">Median Productivity</div>
           <div class="fig-value">${fmt(kpiProd)}</div>
-          <div class="fig-sub">${analystDaysCount} analyst-days</div>
           <div class="fig-spark">${buildSvgSparkline(dailyProd, pal.accent)}</div>
         </div>
         <div class="figure">
           <div class="fig-label">Median Error Rate</div>
           <div class="fig-value">${kpiEr.toFixed(2)}<span class="pct">%</span></div>
-          <div class="fig-sub">Overall: ${overallErrSub.toFixed(2)}%</div>
           <div class="fig-spark">${buildSvgSparkline(dailyEr, pal.info)}</div>
         </div>
         <div class="figure hero-accent">
           <div class="fig-label">Median Final Score</div>
           <div class="fig-value">${fmt(kpiScore)}</div>
-          <div class="fig-sub">${isIpa ? "Prod &times; (1 &minus;/&plus; Err)&sup3; per analyst-day" : "Prod &times; (1 &minus; Err)&sup3; per analyst-day"}</div>
           <div class="fig-spark">${buildSvgSparkline(dailyScore, pal.accent)}</div>
         </div>
         <div class="figure">
           <div class="fig-label">Total Errors Logged</div>
           <div class="fig-value" style="color:var(--danger)">${totalErr.toLocaleString()}</div>
-          ${isIpa ? `<div class="fig-sub">${totalTasks.toLocaleString()} Total IPA Tasks</div>` : `<div class="fig-sub">Total error points in range</div>`}
           <div class="fig-spark">${buildSvgSparkline(dailyErrCounts.length > 1 ? dailyErrCounts : [0, 0], pal.danger)}</div>
         </div>
         <div class="figure">
           <div class="fig-label">Active Analysts</div>
           <div class="fig-value">${analysts.length}</div>
-          ${isIpa ? `<div class="fig-sub">${STATE.includeLegacy ? "IPA + Legacy Records" : "IPA Dedicated Scope"}</div>` : isInternal ? `<div class="fig-sub">Internal Roster</div>` : `<div class="fig-sub">Full-Pop Med: ${fmt(popMedScore)}</div>`}
           <div class="fig-spark">${buildSvgSparkline([analysts.length, analysts.length + 1, analysts.length, analysts.length], pal.gold)}</div>
         </div>
       </div>
@@ -2540,7 +2529,7 @@ VIEWS.overview = (el) => {
       </div>
     </section>` : ""}
 
-    ${(tops || topSpec) ? `
+    ${tops ? `
     <section class="standings" aria-label="Top Performer">
       <div class="standing-head">
         <div class="standing-head-title">
@@ -2552,8 +2541,7 @@ VIEWS.overview = (el) => {
           <h3>Top Performer</h3>
         </div>
       </div>
-      ${tops ? standingRow(tops, "I", "Top Performer", true) : ""}
-      ${topSpec ? standingRow(topSpec, "II", "Top Specialist", false) : ""}
+      ${standingRow(tops, "I", "Top Performer", true)}
     </section>` : ""}
 
     <section class="ledger-section" aria-label="Leaderboard">
@@ -2628,23 +2616,20 @@ VIEWS.overview = (el) => {
       target.innerHTML = `
         <div class="table-scroll">
           <table class="ledger-table">
-            <thead><tr><th class="num">#</th><th>Analyst</th><th>Location</th>${isIpa ? `<th class="num">Total Tasks</th>` : ""}<th class="num">Median Prod</th><th class="num">Errors</th><th>Error Rate</th><th class="num">Final Score</th><th class="num">&Delta; Median</th></tr></thead>
+            <thead><tr><th class="num">#</th><th>Analyst</th><th>Location</th>${isIpa ? `<th class="num">Total Tasks</th>` : ""}<th class="num">Working Days</th><th class="num">Median Prod</th><th class="num">Errors</th><th>Error Rate</th><th class="num">Final Score</th></tr></thead>
             <tbody>
-              ${list.map((r, i) => {
-                const ds = r.deltaScore != null ? r.deltaScore : (r.score - popMedScore);
-                return `
+              ${list.map((r, i) => `
                 <tr tabindex="0">
                   <td class="num"><strong>#${i + 1}</strong></td>
                   <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar-sm">${getInitials(r.name)}</div><strong>${esc(r.name)}</strong></div></td>
                   <td><span class="loc-tag">${dispLoc(r.loc) || "&mdash;"}</span></td>
                   ${isIpa ? `<td class="num mono-val">${(r.tasks || 0).toLocaleString()}</td>` : ""}
+                  <td class="num mono-val">${r.days || 0}</td>
                   <td class="num mono-val" style="font-weight:700">${fmt(r.mp)}</td>
                   <td class="num mono-val" style="color:var(--danger);font-weight:700">${r.errors}</td>
                   <td><span class="pill ${r.er <= 1.5 ? "good" : "warn"}">${r.er.toFixed(2)}%</span></td>
                   <td class="num"><span class="score-num">${fmt(r.score)}</span></td>
-                  <td class="num mono-val" style="font-weight:700;color:${deltaColor(ds)}">${fmtDelta(ds)}</td>
-                </tr>`;
-              }).join("")}
+                </tr>`).join("")}
             </tbody>
           </table>
         </div>`;
@@ -2715,17 +2700,13 @@ VIEWS.overview = (el) => {
 
 function renderRankStreamCard(r, rank, isIpa = false) {
   const pct = Math.max(0, Math.min(100, (r.score / 600) * 100));
-  const ds = r.deltaScore != null ? r.deltaScore : 0;
-  const dsHtml = r.deltaScore != null
-    ? `<span class="mono-val" style="display:block;font-size:11px;font-weight:700;color:${ds >= 0 ? "var(--good)" : "var(--danger)"}">${ds >= 0 ? "+" : ""}${fmt(ds)} vs med</span>`
-    : "";
   return `
     <div class="ledger-row ${rank <= 3 ? "top3" : ""}" tabindex="0" role="button">
       <div class="rank">#${rank}</div>
       <div class="who"><h4>${esc(r.name)}</h4><span>${dispLoc(r.loc) || "&mdash;"}${isIpa && r.tasks ? " &bull; " + r.tasks.toLocaleString() + " tasks" : ""}</span></div>
       <div class="cell hide-m"><span class="sl">Median Prod</span><span class="sv num">${fmt(r.mp)}</span><div class="rail"><i style="width:${pct}%"></i></div></div>
       <div class="cell"><span class="sl">Error Rate</span><span class="sv num">${r.er.toFixed(2)}%</span></div>
-      <div class="cell"><span class="sl">Final Score</span><span class="score-num">${fmt(r.score)}</span>${dsHtml}</div>
+      <div class="cell"><span class="sl">Final Score</span><span class="score-num">${fmt(r.score)}</span></div>
       <div class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 18l6-6-6-6"/></svg></div>
     </div>`;
 }
@@ -3719,27 +3700,27 @@ document.getElementById("imgLightbox").onclick = e => { if (e.target.id === "img
    ATTENDANCE & LEAVE TRACKER MODULE (ATT) — SUPABASE + LOCAL REALTIME ENGINE
    ============================================================================ */
 const DEFAULT_TEAM_ROSTER = [
-  { id: "emp_01", empCode: "300131", name: "Shammi Sultana",           role: "lead",       shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "shammisultana", location: "Dhaka", managerId: null,     annualQuota: 20, sortOrder: 1 },
-  { id: "emp_02", empCode: "300076", name: "MD. Nur-A-Alam Sagar",     role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "nuraalam",      location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 2 },
-  { id: "emp_03", empCode: "300163", name: "Md. Fuad Karim Hemel",     role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "hemel",         location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 3 },
-  { id: "emp_04", empCode: "300117", name: "Nazmun Nahar",             role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "nazmun",        location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 4 },
-  { id: "emp_05", empCode: "300115", name: "Faysal Mahmud",            role: "specialist", shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "faysal",        location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 5 },
-  { id: "emp_06", empCode: "300354", name: "Mowsumi Mandal",           role: "specialist", shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "mowsumimandal", location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 6 },
-  { id: "emp_07", empCode: "300283", name: "Mazharul Islam Shishir",    role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "mazharul",      location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 7 },
-  { id: "emp_08", empCode: "300380", name: "Noor -E- Naznin Shoron",    role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "shoron",        location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 8 },
-  { id: "emp_09", empCode: "300179", name: "Faria Kader Disha",         role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "disha",         location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 9 },
-  { id: "emp_10", empCode: "300288", name: "Md Habibulla Jeshan",       role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "habibullah",    location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 10 },
-  { id: "emp_11", empCode: "300178", name: "Zarifah Ishrat",            role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "ishrat",        location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 11 },
-  { id: "emp_12", empCode: "300306", name: "D M Mehedy Hassan Mubin",   role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "mubin",         location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 12 },
-  { id: "emp_13", empCode: "300466", name: "Md. Ebrahim Hossain",       role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "ebrahim",       location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 13 },
-  { id: "emp_14", empCode: "300505", name: "Atikur Rahman Bickrom",     role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "atikur",        location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 14 },
-  { id: "emp_15", empCode: "300276", name: "Toukir Ahmed Rifat",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "toukir",        location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 15 },
-  { id: "emp_16", empCode: "300423", name: "Muhammad Moshiur Rahman",   role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "moshiur",       location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 16 },
-  { id: "emp_17", empCode: "300237", name: "Rinvy Meher Shorna",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "rinvy",         location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 17 },
-  { id: "emp_18", empCode: "300312", name: "Arifun Nesa Sumaia",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "sumaia",        location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 18 },
-  { id: "emp_19", empCode: "300432", name: "Jannat Ara Nowrin",         role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "jannatnowrin",  location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 19 },
-  { id: "emp_20", empCode: "300277", name: "Tasnim Afrin",              role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "tasnimafrin",   location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 20 },
-  { id: "emp_21", empCode: "300494", name: "Nishat Nayelah",            role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "nayelah",       location: "Dhaka", managerId: "emp_01", annualQuota: 20, sortOrder: 21 }
+  { id: "emp_01", empCode: "300131", name: "Shammi Sultana",           role: "lead",       shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "shammisultana", location: "Dhaka", managerId: null,     annualQuota: 19,   leaveBalances: { "2026": 13 },   sortOrder: 1 },
+  { id: "emp_02", empCode: "300076", name: "MD. Nur-A-Alam Sagar",     role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "nuraalam",      location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 13 },   sortOrder: 2 },
+  { id: "emp_03", empCode: "300163", name: "Md. Fuad Karim Hemel",     role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "hemel",         location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 11 },   sortOrder: 3 },
+  { id: "emp_04", empCode: "300117", name: "Nazmun Nahar",             role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "nazmun",        location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 5 },    sortOrder: 4 },
+  { id: "emp_05", empCode: "300115", name: "Faysal Mahmud",            role: "specialist", shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "faysal",        location: "Dhaka", managerId: "emp_01", annualQuota: 19.5, leaveBalances: { "2026": 9.5 },  sortOrder: 5 },
+  { id: "emp_06", empCode: "300354", name: "Mowsumi Mandal",           role: "specialist", shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "mowsumimandal", location: "Dhaka", managerId: "emp_01", annualQuota: 17.5, leaveBalances: { "2026": 11.5 }, sortOrder: 6 },
+  { id: "emp_07", empCode: "300283", name: "Mazharul Islam Shishir",    role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "mazharul",      location: "Dhaka", managerId: "emp_01", annualQuota: 18,   leaveBalances: { "2026": 12 },   sortOrder: 7 },
+  { id: "emp_08", empCode: "300380", name: "Noor -E- Naznin Shoron",    role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "shoron",        location: "Dhaka", managerId: "emp_01", annualQuota: 18.5, leaveBalances: { "2026": 20 },   sortOrder: 8 },
+  { id: "emp_09", empCode: "300179", name: "Faria Kader Disha",         role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "disha",         location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 17 },   sortOrder: 9 },
+  { id: "emp_10", empCode: "300288", name: "Md Habibulla Jeshan",       role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "habibullah",    location: "Dhaka", managerId: "emp_01", annualQuota: 15,   leaveBalances: { "2026": 17 },   sortOrder: 10 },
+  { id: "emp_11", empCode: "300178", name: "Zarifah Ishrat",            role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "ishrat",        location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 11 },   sortOrder: 11 },
+  { id: "emp_12", empCode: "300306", name: "D M Mehedy Hassan Mubin",   role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "mubin",         location: "Dhaka", managerId: "emp_01", annualQuota: 18,   leaveBalances: { "2026": 13 },   sortOrder: 12 },
+  { id: "emp_13", empCode: "300466", name: "Md. Ebrahim Hossain",       role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "ebrahim",       location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 14 },   sortOrder: 13 },
+  { id: "emp_14", empCode: "300505", name: "Atikur Rahman Bickrom",     role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "atikur",        location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 14 },   sortOrder: 14 },
+  { id: "emp_15", empCode: "300276", name: "Toukir Ahmed Rifat",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "toukir",        location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 10 },   sortOrder: 15 },
+  { id: "emp_16", empCode: "300423", name: "Muhammad Moshiur Rahman",   role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "moshiur",       location: "Dhaka", managerId: "emp_01", annualQuota: 12.5, leaveBalances: { "2026": 10.5 }, sortOrder: 16 },
+  { id: "emp_17", empCode: "300237", name: "Rinvy Meher Shorna",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "rinvy",         location: "Dhaka", managerId: "emp_01", annualQuota: 16.5, leaveBalances: { "2026": 10 },   sortOrder: 17 },
+  { id: "emp_18", empCode: "300312", name: "Arifun Nesa Sumaia",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "sumaia",        location: "Dhaka", managerId: "emp_01", annualQuota: 14,   leaveBalances: { "2026": 11 },   sortOrder: 18 },
+  { id: "emp_19", empCode: "300432", name: "Jannat Ara Nowrin",         role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "jannatnowrin",  location: "Dhaka", managerId: "emp_01", annualQuota: 18,   leaveBalances: { "2026": 15.5 }, sortOrder: 19 },
+  { id: "emp_20", empCode: "300277", name: "Tasnim Afrin",              role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "tasnimafrin",   location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 132 },  sortOrder: 20 },
+  { id: "emp_21", empCode: "300494", name: "Nishat Nayelah",            role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "nayelah",       location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 10 },   sortOrder: 21 }
 ];
 
 const ATT = (() => {
@@ -3788,7 +3769,7 @@ const ATT = (() => {
   let subtab = "overview", activeDate = "", monthStr = "", yearNum = 2026;
   let search = "", shiftFilter = "all", roleFilter = "all";
   let leaveProofData = null;
-  let leaveDraft = { empId: "", leaveType: "Casual Leave", customType: "", status: "", startDate: "", endDate: "", endSynced: true, skipWeekOffs: true, extraDates: [], excludedDates: [], reason: "", proofName: "" };
+  let leaveDraft = { empId: "", leaveType: "Casual Leave", customType: "", status: "", dayWeight: 1, startDate: "", endDate: "", endSynced: true, skipWeekOffs: true, extraDates: [], excludedDates: [], reason: "", proofName: "" };
   let leaveFilterEmp = "all", leaveFilterStatus = "all", leaveFilterMonth = "";
   let expandedLeads = new Set();
 
@@ -3841,7 +3822,8 @@ const ATT = (() => {
     if (rec && rec.status) return { status: rec.status, source: "log", rec };
     const lv = getApprovedLeaveFor(emp.id, dateStr);
     if (lv) {
-      const st = lv.leaveType === "1st Half Leave" ? "1st Half Leave" : lv.leaveType === "2nd Half Leave" ? "2nd Half Leave" : "On Leave";
+      const w = leavePerDateWeight(lv);
+      const st = lv.leaveType === "2nd Half Leave" ? "2nd Half Leave" : (lv.leaveType === "1st Half Leave" || w <= 0.5) ? "1st Half Leave" : "On Leave";
       return { status: st, source: "leave", lv, rec: {} };
     }
     const ro = roster[k];
@@ -3865,7 +3847,8 @@ const ATT = (() => {
   function migrateRosterDefaults(list) {
     if (!Array.isArray(list)) return { list: [], changed: false };
     const hasPrimaryLead = list.some(x => x.id === "emp_01" && x.role === "lead");
-    const defaultIds = new Set(DEFAULT_TEAM_ROSTER.map(x => x.id));
+    const defaultById = {};
+    DEFAULT_TEAM_ROSTER.forEach(x => { defaultById[x.id] = x; });
     let changed = false;
     const out = list.map(emp => {
       const next = { ...emp };
@@ -3878,13 +3861,18 @@ const ATT = (() => {
         next.empCode = "300131";
         changed = true;
       }
-      if (hasPrimaryLead && next.role !== "lead" && !next.managerId && defaultIds.has(next.id)) {
+      const def = defaultById[next.id];
+      if (hasPrimaryLead && next.role !== "lead" && !next.managerId && def) {
         next.managerId = "emp_01";
         changed = true;
       }
-      if (!next.leaveBalances || typeof next.leaveBalances !== "object" || Array.isArray(next.leaveBalances)) {
-        next.leaveBalances = {};
+      const bal = (next.leaveBalances && typeof next.leaveBalances === "object" && !Array.isArray(next.leaveBalances)) ? { ...next.leaveBalances } : {};
+      if (def && !("2026" in bal) && def.leaveBalances && ("2026" in def.leaveBalances)) {
+        bal["2026"] = def.leaveBalances["2026"];
+        if (Number(next.annualQuota) === 20 && def.annualQuota !== 20) next.annualQuota = def.annualQuota;
+        changed = true;
       }
+      next.leaveBalances = bal;
       return next;
     });
     return { list: out, changed };
@@ -3892,7 +3880,7 @@ const ATT = (() => {
   function loadLocal() {
     try {
       const e = safeJsonParse(localStorage.getItem(LS.emp) || "null", null);
-      const rawList = Array.isArray(e) && e.length ? e : DEFAULT_TEAM_ROSTER.map(x => ({ ...x }));
+      const rawList = Array.isArray(e) && e.length ? e : DEFAULT_TEAM_ROSTER.map(x => ({ ...x, leaveBalances: { ...(x.leaveBalances || {}) } }));
       const mig = migrateRosterDefaults(rawList);
       employees = mig.list;
       if (mig.changed) { try { localStorage.setItem(LS.emp, JSON.stringify(employees)); } catch (_) {} }
@@ -3905,7 +3893,7 @@ const ATT = (() => {
         members: (grp.members || []).map(m => ({ ...m, name: cleanMemberName(m.name) }))
       }));
     } catch (_) {
-      employees = DEFAULT_TEAM_ROSTER.map(x => ({ ...x })); logs = {}; leaves = []; roster = {}; tlGroups = cloneDefaultTlGroups();
+      employees = DEFAULT_TEAM_ROSTER.map(x => ({ ...x, leaveBalances: { ...(x.leaveBalances || {}) } })); logs = {}; leaves = []; roster = {}; tlGroups = cloneDefaultTlGroups();
     }
     employees.sort((a, b) => (a.sortOrder || 999) - (b.sortOrder || 999));
     tlGroups.sort((a, b) => (a.sortOrder || 999) - (b.sortOrder || 999));
@@ -4144,14 +4132,21 @@ const ATT = (() => {
     const n = new Date(Date.UTC(y, m, 0)).getUTCDate();
     return Array.from({ length: n }, (_, i) => `${y}-${String(m).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`);
   }
+  function leavePerDateWeight(lv) {
+    const n = Array.isArray(lv?.dates) ? lv.dates.length : 0;
+    if (n > 0 && Number.isFinite(Number(lv.daysCount)) && Number(lv.daysCount) > 0) {
+      return round1(Number(lv.daysCount) / n);
+    }
+    return (lv?.leaveType === "1st Half Leave" || lv?.leaveType === "2nd Half Leave") ? 0.5 : 1;
+  }
   function computeLeaveDaysInRange(emp, startD, endD) {
     let used = 0;
     leaves.forEach(lv => {
       if (lv.empId !== emp.id || lv.status !== "Approved") return;
-      const weight = (lv.leaveType === "1st Half Leave" || lv.leaveType === "2nd Half Leave") ? 0.5 : 1;
+      const weight = leavePerDateWeight(lv);
       (lv.dates || []).forEach(d => { if (d >= startD && d <= endD) used += weight; });
     });
-    return used;
+    return round1(used);
   }
   function getYearLoggedUsed(emp, yr = yearNum) {
     return round1(computeLeaveDaysInRange(emp, `${yr}-01-01`, `${yr}-12-31`));
@@ -4907,6 +4902,13 @@ const ATT = (() => {
               </select>
             </div>
             <div class="field">
+              <label for="lvDurationSel">Day Duration</label>
+              <select id="lvDurationSel">
+                <option value="1" ${(Number(leaveDraft.dayWeight) || 1) === 1 ? "selected" : ""}>Full Day (1 day)</option>
+                <option value="0.5" ${Number(leaveDraft.dayWeight) === 0.5 ? "selected" : ""}>Half Day (0.5 days)</option>
+              </select>
+            </div>
+            <div class="field">
               <label for="lvStartDate">From Date</label>
               <input type="date" id="lvStartDate" value="${esc(leaveDraft.startDate)}">
             </div>
@@ -4998,8 +5000,8 @@ const ATT = (() => {
       const drawChips = () => {
         const dates = computeDraftDates();
         const row = document.getElementById("lvChipRow"), lbl = document.getElementById("lvDatesCountLbl");
-        const weight = (leaveDraft.leaveType === "1st Half Leave" || leaveDraft.leaveType === "2nd Half Leave") ? 0.5 : 1;
-        const totalDays = dates.length * weight;
+        const weight = Number(leaveDraft.dayWeight) === 0.5 ? 0.5 : 1;
+        const totalDays = round1(dates.length * weight);
         if (lbl) lbl.textContent = `Selected Leave Dates (${totalDays} day${totalDays === 1 ? "" : "s"})`;
         if (!row) return;
         row.innerHTML = dates.length
@@ -5018,6 +5020,15 @@ const ATT = (() => {
       document.getElementById("lvTypeSel").onchange = e => {
         leaveDraft.leaveType = e.target.value;
         document.getElementById("lvTypeOther").style.display = e.target.value === "__other" ? "block" : "none";
+        if (e.target.value === "1st Half Leave" || e.target.value === "2nd Half Leave") {
+          leaveDraft.dayWeight = 0.5;
+          const durEl = document.getElementById("lvDurationSel");
+          if (durEl) { durEl.value = "0.5"; syncSelectUI(durEl); }
+        }
+        drawChips();
+      };
+      document.getElementById("lvDurationSel").onchange = e => {
+        leaveDraft.dayWeight = parseFloat(e.target.value) === 0.5 ? 0.5 : 1;
         drawChips();
       };
       document.getElementById("lvTypeOther").oninput = e => { leaveDraft.customType = e.target.value; };
@@ -5070,17 +5081,17 @@ const ATT = (() => {
         const st = leaveDraft.status || document.getElementById("lvStatusSel").value;
         let lType = leaveDraft.leaveType;
         if (lType === "__other") lType = sanitizeText(leaveDraft.customType, 60) || "Other";
-        const weight = (lType === "1st Half Leave" || lType === "2nd Half Leave") ? 0.5 : 1;
+        const weight = Number(leaveDraft.dayWeight) === 0.5 ? 0.5 : 1;
         const rec = {
           id: "lv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
           empId: emp.id, employeeName: emp.name, leaveType: lType, dates: finalDates,
-          daysCount: finalDates.length * weight, status: st,
+          daysCount: round1(finalDates.length * weight), status: st,
           reason: sanitizeText(leaveDraft.reason, 250),
           screenshot: safeDataImageUrl(leaveProofData) || null, submittedAt: new Date().toISOString()
         };
         await dbUpsertLeave(rec);
         const defD = activeDate || businessDateStr();
-        leaveDraft = { empId: emp.id, leaveType: "Casual Leave", customType: "", status: "Approved", startDate: defD, endDate: defD, endSynced: true, skipWeekOffs: true, extraDates: [], excludedDates: [], reason: "", proofName: "" };
+        leaveDraft = { empId: emp.id, leaveType: "Casual Leave", customType: "", status: "Approved", dayWeight: 1, startDate: defD, endDate: defD, endSynced: true, skipWeekOffs: true, extraDates: [], excludedDates: [], reason: "", proofName: "" };
         leaveProofData = null;
         toast("Leave record saved"); renderLeaves(box);
       };
@@ -5112,9 +5123,11 @@ const ATT = (() => {
         if (!(await requireAdmin("edit this leave record"))) return;
         const lv = leaves.find(x => x.id === b.dataset.lvEdit); if (!lv) return;
         let editDates = [...(lv.dates || [])];
+        const curDur = leavePerDateWeight(lv) <= 0.5 ? "0.5" : "1";
         openGenericModal(`Edit Leave — ${cleanMemberName(lv.employeeName)}`, `
           <div class="field" style="margin-bottom:10px"><label>Team Member (change if added mistakenly)</label><select id="edLvEmp">${employees.map(e => `<option value="${esc(e.id)}" ${e.id === lv.empId ? "selected" : ""}>${esc(cleanMemberName(e.name))} (${esc(e.empCode)} · ${esc(roleLabel(e.role))})</option>`).join("")}</select></div>
           <div class="field" style="margin-bottom:10px"><label>Leave Type</label><input id="edLvType" type="text" maxlength="60" value="${esc(lv.leaveType)}"></div>
+          <div class="field" style="margin-bottom:10px"><label>Day Duration</label><select id="edLvDurationSel"><option value="1" ${curDur === "1" ? "selected" : ""}>Full Day (1 day)</option><option value="0.5" ${curDur === "0.5" ? "selected" : ""}>Half Day (0.5 days)</option></select></div>
           <div class="field" style="margin-bottom:10px"><label>Status</label><select id="edLvStatus"><option value="Approved" ${lv.status === "Approved" ? "selected" : ""}>Approved</option><option value="Pending" ${lv.status === "Pending" ? "selected" : ""}>Pending</option><option value="Rejected" ${lv.status === "Rejected" ? "selected" : ""}>Rejected</option></select></div>
           <div class="field" style="margin-bottom:10px"><label>Dates</label><div style="display:flex;gap:6px"><input id="edLvDateInp" type="date" style="flex:1"><button class="btn btn-sm" id="edLvAddBtn" type="button">Add</button></div><div class="date-chip-row" id="edLvChips"></div></div>
           <div class="field"><label>Reason</label><input id="edLvReason" type="text" maxlength="250" value="${esc(lv.reason || "")}"></div>`,
@@ -5123,7 +5136,7 @@ const ATT = (() => {
             const selEmpId = document.getElementById("edLvEmp").value;
             const selEmp = employees.find(x => x.id === selEmpId);
             const lType = sanitizeText(document.getElementById("edLvType").value, 60) || "Casual Leave";
-            const weight = (lType === "1st Half Leave" || lType === "2nd Half Leave") ? 0.5 : 1;
+            const weight = parseFloat(document.getElementById("edLvDurationSel").value) === 0.5 ? 0.5 : 1;
             await dbUpsertLeave({
               ...lv,
               empId: selEmp ? selEmp.id : lv.empId,
@@ -5131,7 +5144,7 @@ const ATT = (() => {
               leaveType: lType,
               status: document.getElementById("edLvStatus").value,
               dates: editDates,
-              daysCount: editDates.length * weight,
+              daysCount: round1(editDates.length * weight),
               reason: sanitizeText(document.getElementById("edLvReason").value, 250)
             });
             closeGenericModal(); toast("Leave updated"); renderLeaves(box);
