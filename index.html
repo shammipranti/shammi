@@ -3724,27 +3724,27 @@ document.getElementById("imgLightbox").onclick = e => { if (e.target.id === "img
    ATTENDANCE & LEAVE TRACKER MODULE (ATT) — SUPABASE + LOCAL REALTIME ENGINE
    ============================================================================ */
 const DEFAULT_TEAM_ROSTER = [
-  { id: "emp_01", empCode: "300131", name: "Shammi Sultana",           role: "lead",       shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "shammisultana", location: "Dhaka", managerId: null,     annualQuota: 19,   leaveBalances: { "2026": 13 },   sortOrder: 1 },
+  { id: "emp_01", empCode: "300131", name: "Shammi Sultana",           role: "lead",       shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "shammisultana", location: "Dhaka", managerId: null,     annualQuota: 19,   leaveBalances: { "2026": 14 },   sortOrder: 1 },
   { id: "emp_02", empCode: "300076", name: "MD. Nur-A-Alam Sagar",     role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "nuraalam",      location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 13 },   sortOrder: 2 },
-  { id: "emp_03", empCode: "300163", name: "Md. Fuad Karim Hemel",     role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "hemel",         location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 11 },   sortOrder: 3 },
-  { id: "emp_04", empCode: "300117", name: "Nazmun Nahar",             role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "nazmun",        location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 5 },    sortOrder: 4 },
-  { id: "emp_05", empCode: "300115", name: "Faysal Mahmud",            role: "specialist", shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "faysal",        location: "Dhaka", managerId: "emp_01", annualQuota: 19.5, leaveBalances: { "2026": 9.5 },  sortOrder: 5 },
+  { id: "emp_03", empCode: "300163", name: "Md. Fuad Karim Hemel",     role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "hemel",         location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 13 },   sortOrder: 3 },
+  { id: "emp_04", empCode: "300117", name: "Nazmun Nahar",             role: "specialist", shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "nazmun",        location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 9 },    sortOrder: 4 },
+  { id: "emp_05", empCode: "300115", name: "Faysal Mahmud",            role: "specialist", shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "faysal",        location: "Dhaka", managerId: "emp_01", annualQuota: 19.5, leaveBalances: { "2026": 11.5 }, sortOrder: 5 },
   { id: "emp_06", empCode: "300354", name: "Mowsumi Mandal",           role: "specialist", shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "mowsumimandal", location: "Dhaka", managerId: "emp_01", annualQuota: 17.5, leaveBalances: { "2026": 11.5 }, sortOrder: 6 },
   { id: "emp_07", empCode: "300283", name: "Mazharul Islam Shishir",    role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "mazharul",      location: "Dhaka", managerId: "emp_01", annualQuota: 18,   leaveBalances: { "2026": 12 },   sortOrder: 7 },
-  { id: "emp_08", empCode: "300380", name: "Noor -E- Naznin Shoron",    role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "shoron",        location: "Dhaka", managerId: "emp_01", annualQuota: 18.5, leaveBalances: { "2026": 20 },   sortOrder: 8 },
+  { id: "emp_08", empCode: "300380", name: "Noor -E- Naznin Shoron",    role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "shoron",        location: "Dhaka", managerId: "emp_01", annualQuota: 18.5, leaveBalances: { "2026": 13 },   sortOrder: 8 },
   { id: "emp_09", empCode: "300179", name: "Faria Kader Disha",         role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "disha",         location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 17 },   sortOrder: 9 },
-  { id: "emp_10", empCode: "300288", name: "Md Habibulla Jeshan",       role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "habibullah",    location: "Dhaka", managerId: "emp_01", annualQuota: 15,   leaveBalances: { "2026": 17 },   sortOrder: 10 },
-  { id: "emp_11", empCode: "300178", name: "Zarifah Ishrat",            role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "ishrat",        location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 11 },   sortOrder: 11 },
-  { id: "emp_12", empCode: "300306", name: "D M Mehedy Hassan Mubin",   role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "mubin",         location: "Dhaka", managerId: "emp_01", annualQuota: 18,   leaveBalances: { "2026": 13 },   sortOrder: 12 },
-  { id: "emp_13", empCode: "300466", name: "Md. Ebrahim Hossain",       role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "ebrahim",       location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 14 },   sortOrder: 13 },
+  { id: "emp_10", empCode: "300288", name: "Md Habibulla Jeshan",       role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "habibullah",    location: "Dhaka", managerId: "emp_01", annualQuota: 15,   leaveBalances: { "2026": 13 },   sortOrder: 10 },
+  { id: "emp_11", empCode: "300178", name: "Zarifah Ishrat",            role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "ishrat",        location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 11.5 }, sortOrder: 11 },
+  { id: "emp_12", empCode: "300306", name: "D M Mehedy Hassan Mubin",   role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "mubin",         location: "Dhaka", managerId: "emp_01", annualQuota: 18,   leaveBalances: { "2026": 12 },   sortOrder: 12 },
+  { id: "emp_13", empCode: "300466", name: "Md. Ebrahim Hossain",       role: "analyst",    shift: "Sat-Wed", weekOff: "Thu, Fri", appName: "ebrahim",       location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 15.5 }, sortOrder: 13 },
   { id: "emp_14", empCode: "300505", name: "Atikur Rahman Bickrom",     role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "atikur",        location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 14 },   sortOrder: 14 },
   { id: "emp_15", empCode: "300276", name: "Toukir Ahmed Rifat",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "toukir",        location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 10 },   sortOrder: 15 },
   { id: "emp_16", empCode: "300423", name: "Muhammad Moshiur Rahman",   role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "moshiur",       location: "Dhaka", managerId: "emp_01", annualQuota: 12.5, leaveBalances: { "2026": 10.5 }, sortOrder: 16 },
   { id: "emp_17", empCode: "300237", name: "Rinvy Meher Shorna",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "rinvy",         location: "Dhaka", managerId: "emp_01", annualQuota: 16.5, leaveBalances: { "2026": 10 },   sortOrder: 17 },
-  { id: "emp_18", empCode: "300312", name: "Arifun Nesa Sumaia",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "sumaia",        location: "Dhaka", managerId: "emp_01", annualQuota: 14,   leaveBalances: { "2026": 11 },   sortOrder: 18 },
-  { id: "emp_19", empCode: "300432", name: "Jannat Ara Nowrin",         role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "jannatnowrin",  location: "Dhaka", managerId: "emp_01", annualQuota: 18,   leaveBalances: { "2026": 15.5 }, sortOrder: 19 },
-  { id: "emp_20", empCode: "300277", name: "Tasnim Afrin",              role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "tasnimafrin",   location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 132 },  sortOrder: 20 },
-  { id: "emp_21", empCode: "300494", name: "Nishat Nayelah",            role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "nayelah",       location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 10 },   sortOrder: 21 }
+  { id: "emp_18", empCode: "300312", name: "Arifun Nesa Sumaia",        role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "sumaia",        location: "Dhaka", managerId: "emp_01", annualQuota: 14,   leaveBalances: { "2026": 12 },   sortOrder: 18 },
+  { id: "emp_19", empCode: "300432", name: "Jannat Ara Nowrin",         role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "jannatnowrin",  location: "Dhaka", managerId: "emp_01", annualQuota: 18,   leaveBalances: { "2026": 14.5 }, sortOrder: 19 },
+  { id: "emp_20", empCode: "300277", name: "Tasnim Afrin",              role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "tasnimafrin",   location: "Dhaka", managerId: "emp_01", annualQuota: 20,   leaveBalances: { "2026": 12 },   sortOrder: 20 },
+  { id: "emp_21", empCode: "300494", name: "Nishat Nayelah",            role: "analyst",    shift: "Mon-Fri", weekOff: "Sat, Sun", appName: "nayelah",       location: "Dhaka", managerId: "emp_01", annualQuota: 19,   leaveBalances: { "2026": 11 },   sortOrder: 21 }
 ];
 
 const ATT = (() => {
@@ -4346,7 +4346,7 @@ const ATT = (() => {
       }
     });
 
-    const onLeaveToday = counts["On Leave"] + counts["1st Half Leave"] + counts["2nd Half Leave"];
+    const onLeaveToday = round1(counts["On Leave"] + (counts["1st Half Leave"] + counts["2nd Half Leave"]) * 0.5);
     const weekOffToday = counts["Week Off"];
     const rosterOffToday = counts["Roster Off"];
     const offToday = weekOffToday + rosterOffToday;
@@ -4574,20 +4574,20 @@ const ATT = (() => {
           if (ptoMaxCol !== -1 && Number.isFinite(parseFloat(row[ptoMaxCol]))) {
             nextQuota = round1(parseFloat(row[ptoMaxCol]));
           }
-          if (totalUsedCol !== -1) {
-            const tVal = parseFloat(row[totalUsedCol]);
-            if (Number.isFinite(tVal) && tVal >= 0) targetUsed = round1(tVal);
-          }
-          if (targetUsed === null && usedCol !== -1) {
-            const uVal = parseFloat(row[usedCol]);
-            if (Number.isFinite(uVal) && uVal >= 0) targetUsed = round1(uVal);
-          }
-          if (targetUsed === null && ptoMaxCol !== -1 && ptoRemCol !== -1) {
+          if (ptoMaxCol !== -1 && ptoRemCol !== -1) {
             const pMax = parseFloat(row[ptoMaxCol]);
             const pRem = parseFloat(row[ptoRemCol]);
             if (Number.isFinite(pMax) && Number.isFinite(pRem)) {
               targetUsed = Math.max(0, round1(pMax - pRem));
             }
+          }
+          if (targetUsed === null && usedCol !== -1) {
+            const uVal = parseFloat(row[usedCol]);
+            if (Number.isFinite(uVal) && uVal >= 0) targetUsed = round1(uVal);
+          }
+          if (targetUsed === null && totalUsedCol !== -1) {
+            const tVal = parseFloat(row[totalUsedCol]);
+            if (Number.isFinite(tVal) && tVal >= 0) targetUsed = round1(tVal);
           }
           if (targetUsed === null) continue;
           seenEmp.add(emp.id);
