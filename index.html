@@ -1171,7 +1171,7 @@ html[data-theme="dark"] .org-lead-av{color:var(--accent)}
 .import-ring{width:44px;height:44px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;margin:0 auto 14px;animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .import-track{height:7px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-pill);overflow:hidden;margin-top:14px}
-.import-fill{height:100%;width:0;background:var(--accent);border-radius:var(--r-pill);transition:width .2s}
+.import-fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent) 0%,color-mix(in srgb,var(--accent) 72%,white) 50%,var(--accent) 100%);background-size:200% 100%;animation:shimmerSweep 1.2s linear infinite;border-radius:var(--r-pill);transition:width .2s}
 
 /* ============ CHROMEBOOK & RESPONSIVE BREAKPOINTS ============ */
 @media (max-width:1320px){
@@ -1238,7 +1238,7 @@ html[data-theme="dark"] .org-lead-av{color:var(--accent)}
 html.screenshot-mode *,html.screenshot-mode *::before,html.screenshot-mode *::after{animation:none !important;transition:none !important}
 html.screenshot-mode .toasts,html.screenshot-mode .drawer-backdrop,html.screenshot-mode .spotlight-backdrop,
 html.screenshot-mode .import-overlay,html.screenshot-mode .modal-backdrop,html.screenshot-mode .sidebar-backdrop,
-html.screenshot-mode .cs-popover{display:none !important}
+html.screenshot-mode .cs-popover,html.screenshot-mode .top-shimmer-bar{display:none !important}
 html.screenshot-mode body{width:1920px !important;min-width:1920px !important;margin:0 !important;overflow:visible !important}
 html.screenshot-mode .app-shell{display:flex !important;flex-direction:row !important;align-items:flex-start !important;width:1920px !important;min-width:1920px !important;max-width:1920px !important;padding:16px !important;gap:16px !important}
 html.screenshot-mode .sidebar{position:static !important;height:auto !important;width:248px !important;transform:none !important;display:flex !important;flex:none !important}
@@ -1278,6 +1278,50 @@ html.screenshot-mode .table-scroll,html.screenshot-mode .matrix-wrap{max-height:
 html.screenshot-mode .att-subnav{display:flex !important;width:fit-content !important;flex-wrap:nowrap !important;overflow:visible !important}
 html.screenshot-mode .att-tab{display:flex !important;flex:none !important;opacity:1 !important;visibility:visible !important}
 
+/* ============ SHIMMER LOADERS & SKELETON STATES ============ */
+@keyframes shimmerSweep{0%{background-position:200% 0}100%{background-position:-200% 0}}
+@keyframes topBarIndet{0%{transform:translateX(-110%) scaleX(.35)}55%{transform:translateX(35%) scaleX(.65)}100%{transform:translateX(120%) scaleX(.35)}}
+@keyframes skSpin{to{transform:rotate(360deg)}}
+
+.top-shimmer-bar{position:fixed;top:0;left:0;right:0;height:3px;z-index:999;opacity:0;pointer-events:none;transition:opacity .2s ease;overflow:hidden;background:var(--accent-soft)}
+.top-shimmer-bar.active{opacity:1}
+.top-shimmer-bar > span{display:block;width:100%;height:100%;background:linear-gradient(90deg,transparent 0%,var(--accent) 48%,transparent 100%);transform-origin:left center;animation:topBarIndet 1.25s cubic-bezier(.4,0,.2,1) infinite}
+
+.sk{
+  position:relative;overflow:hidden;border-radius:8px;
+  background:linear-gradient(90deg,var(--paper-deep) 0%,var(--card-alt) 42%,var(--card) 52%,var(--paper-deep) 100%);
+  background-size:240% 100%;
+  animation:shimmerSweep 1.35s ease-in-out infinite;
+}
+html[data-theme="dark"] .sk{
+  background:linear-gradient(90deg,#1F1B16 0%,#2B241D 42%,#352D24 52%,#1F1B16 100%);
+  background-size:240% 100%;
+}
+.sk-line{height:12px;border-radius:999px;width:100%}
+.sk-line.xs{height:10px;width:36%}
+.sk-line.sm{height:11px;width:54%}
+.sk-line.md{height:14px;width:72%}
+.sk-line.lg{height:28px;width:48%;border-radius:10px}
+.sk-pill{height:22px;width:78px;border-radius:999px}
+.sk-circle{width:38px;height:38px;border-radius:50%;flex:none}
+.sk-circle.lg{width:46px;height:46px}
+.sk-spark{height:38px;width:100%;margin-top:14px;border-radius:10px}
+.sk-standing{display:flex;align-items:center;gap:16px;padding:18px 22px;margin:0 24px 20px;border:1px solid var(--border);border-radius:var(--r-card);background:var(--card)}
+.sk-row{display:grid;grid-template-columns:36px 40px 1.4fr .8fr .7fr .7fr;align-items:center;gap:14px;padding:13px 20px;border-top:1px solid var(--border)}
+.sk-table-head{display:grid;grid-template-columns:36px 40px 1.4fr .8fr .7fr .7fr;gap:14px;padding:11px 20px;background:var(--surface);border-top:1px solid var(--border)}
+.sk-chart-box{height:260px;margin:18px 20px;border-radius:var(--r-card)}
+.sk-status-pill{display:inline-flex;align-items:center;gap:7px;padding:4px 12px;border-radius:var(--r-pill);background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:700}
+.sk-status-pill::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);animation:shimmerSweep 1s ease-in-out infinite}
+
+.is-loading{opacity:.72 !important;pointer-events:none !important}
+.is-loading svg{animation:skSpin .85s linear infinite}
+
+@media (max-width:720px){
+  .sk-row,.sk-table-head{grid-template-columns:28px 34px 1.4fr .8fr}
+  .sk-row > :nth-child(n+5),.sk-table-head > :nth-child(n+5){display:none}
+  .sk-standing{margin:0 12px 14px;padding:14px}
+}
+
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
   html{scroll-behavior:auto}
@@ -1285,6 +1329,7 @@ html.screenshot-mode .att-tab{display:flex !important;flex:none !important;opaci
 </style>
 </head>
 <body>
+<div class="top-shimmer-bar active" id="topShimmerBar" aria-hidden="true"><span></span></div>
 <a class="skip-link" href="#mainContentArea">Skip to dashboard content</a>
 <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
@@ -1460,7 +1505,24 @@ html.screenshot-mode .att-tab{display:flex !important;flex:none !important;opaci
       </header>
     </div>
 
-    <main class="stage" id="mainContentArea" tabindex="-1"></main>
+    <main class="stage" id="mainContentArea" tabindex="-1">
+      <div class="figures" aria-busy="true" aria-label="Loading dashboard metrics">
+        <div class="figure"><div class="sk sk-line sm"></div><div class="sk sk-line lg" style="margin-top:12px"></div><div class="sk sk-spark"></div></div>
+        <div class="figure"><div class="sk sk-line sm"></div><div class="sk sk-line lg" style="margin-top:12px"></div><div class="sk sk-spark"></div></div>
+        <div class="figure hero-accent"><div class="sk sk-line sm"></div><div class="sk sk-line lg" style="margin-top:12px"></div><div class="sk sk-spark"></div></div>
+        <div class="figure"><div class="sk sk-line sm"></div><div class="sk sk-line lg" style="margin-top:12px"></div><div class="sk sk-spark"></div></div>
+        <div class="figure"><div class="sk sk-line sm"></div><div class="sk sk-line lg" style="margin-top:12px"></div><div class="sk sk-spark"></div></div>
+      </div>
+      <section class="standings"><div class="standings-head" style="justify-content:center;padding:18px 24px"><div class="sk sk-line" style="width:160px;height:18px"></div></div><div class="sk-standing"><div class="sk sk-circle"></div><div class="sk sk-circle lg"></div><div style="flex:1;display:grid;gap:8px"><div class="sk sk-line md" style="max-width:210px"></div><div class="sk sk-line xs" style="max-width:120px"></div></div><div class="sk sk-pill"></div><div class="sk sk-pill"></div></div></section>
+      <section class="ledger-section"><div class="section-head"><div style="display:flex;align-items:center;gap:12px"><div class="sk sk-line" style="width:150px;height:18px"></div><span class="sk-status-pill">Loading live data…</span></div></div><div class="sk-table-head"><div class="sk sk-line xs"></div><div class="sk sk-line xs"></div><div class="sk sk-line md"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div></div>
+        <div class="sk-row"><div class="sk sk-line xs"></div><div class="sk sk-circle"></div><div class="sk sk-line md"></div><div class="sk sk-pill"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div></div>
+        <div class="sk-row"><div class="sk sk-line xs"></div><div class="sk sk-circle"></div><div class="sk sk-line md"></div><div class="sk sk-pill"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div></div>
+        <div class="sk-row"><div class="sk sk-line xs"></div><div class="sk sk-circle"></div><div class="sk sk-line md"></div><div class="sk sk-pill"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div></div>
+        <div class="sk-row"><div class="sk sk-line xs"></div><div class="sk sk-circle"></div><div class="sk sk-line md"></div><div class="sk sk-pill"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div></div>
+        <div class="sk-row"><div class="sk sk-line xs"></div><div class="sk sk-circle"></div><div class="sk sk-line md"></div><div class="sk sk-pill"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div></div>
+        <div class="sk-row"><div class="sk sk-line xs"></div><div class="sk sk-circle"></div><div class="sk sk-line md"></div><div class="sk sk-pill"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div></div>
+      </section>
+    </main>
   </div>
 </div>
 
@@ -1951,6 +2013,7 @@ document.addEventListener("keydown", e => {
    APPLICATION STATE
    ============================================================================ */
 const STATE = {
+  booting: true,
   data: null,
   loc: "all",
   start: "",
@@ -1968,6 +2031,70 @@ const STATE = {
   charts: [],
   drawerCharts: []
 };
+
+let _topLoadDepth = 1;
+function setTopLoading(on) {
+  _topLoadDepth = on ? _topLoadDepth + 1 : Math.max(0, _topLoadDepth - 1);
+  const bar = document.getElementById("topShimmerBar");
+  if (bar) bar.classList.toggle("active", _topLoadDepth > 0);
+}
+function setBtnLoading(btn, on) {
+  if (!btn) return;
+  btn.classList.toggle("is-loading", !!on);
+  btn.setAttribute("aria-busy", on ? "true" : "false");
+  if ("disabled" in btn) btn.disabled = !!on;
+}
+function skKpiCards(count = 5, gridCls = "") {
+  return `<div class="figures ${gridCls}" aria-busy="true">${Array.from({ length: count }, (_, i) => `
+    <div class="figure ${i === 2 && count === 5 ? "hero-accent" : ""}">
+      <div class="sk sk-line sm"></div>
+      <div class="sk sk-line lg" style="margin-top:12px"></div>
+      <div class="sk sk-spark"></div>
+    </div>`).join("")}</div>`;
+}
+function skTableRows(rows = 6) {
+  return `<div class="sk-table-head"><div class="sk sk-line xs"></div><div class="sk sk-line xs"></div><div class="sk sk-line md"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div></div>` +
+    Array.from({ length: rows }, () => `<div class="sk-row"><div class="sk sk-line xs"></div><div class="sk sk-circle"></div><div class="sk sk-line md"></div><div class="sk sk-pill"></div><div class="sk sk-line sm"></div><div class="sk sk-line sm"></div></div>`).join("");
+}
+function renderSkeleton(kind = "overview", statusText = "") {
+  const pill = statusText ? `<span class="sk-status-pill">${esc(statusText)}</span>` : "";
+  if (kind === "attendance") {
+    return `${skKpiCards(3, "cols-3")}
+      <section class="ledger-section" style="margin-bottom:0" aria-busy="true">
+        <div class="section-head"><div style="display:flex;align-items:center;gap:12px"><div class="sk sk-line" style="width:210px;height:18px"></div>${pill}</div></div>
+        ${skTableRows(7)}
+      </section>`;
+  }
+  if (kind === "matrix") {
+    return `<section class="ledger-section" aria-busy="true">
+      <div class="section-head"><div style="display:flex;align-items:center;gap:12px"><div class="sk sk-line" style="width:220px;height:18px"></div>${pill}</div></div>
+      <div class="sk sk-chart-box"></div>
+      ${skTableRows(5)}
+    </section>`;
+  }
+  if (kind === "specialist" || kind === "table") {
+    return `<section class="ledger-section" aria-busy="true">
+      <div class="section-head"><div style="display:flex;align-items:center;gap:12px"><div class="sk sk-line" style="width:190px;height:18px"></div>${pill}</div></div>
+      ${skTableRows(6)}
+    </section>`;
+  }
+  if (kind === "progress") {
+    return `${skKpiCards(4, "cols-4")}
+      <section class="ledger-section" aria-busy="true">
+        <div class="section-head"><div style="display:flex;align-items:center;gap:12px"><div class="sk sk-line" style="width:200px;height:18px"></div>${pill}</div></div>
+        ${skTableRows(6)}
+      </section>`;
+  }
+  return `${skKpiCards(5)}
+    <section class="standings" aria-busy="true">
+      <div class="standings-head" style="justify-content:center;padding:18px 24px"><div class="sk sk-line" style="width:160px;height:18px"></div></div>
+      <div class="sk-standing"><div class="sk sk-circle"></div><div class="sk sk-circle lg"></div><div style="flex:1;display:grid;gap:8px"><div class="sk sk-line md" style="max-width:210px"></div><div class="sk sk-line xs" style="max-width:120px"></div></div><div class="sk sk-pill"></div><div class="sk sk-pill"></div></div>
+    </section>
+    <section class="ledger-section" aria-busy="true">
+      <div class="section-head"><div style="display:flex;align-items:center;gap:12px"><div class="sk sk-line" style="width:150px;height:18px"></div>${pill || '<span class="sk-status-pill">Loading live data…</span>'}</div></div>
+      ${skTableRows(6)}
+    </section>`;
+}
 
 function killCharts() {
   STATE.charts.forEach(c => { try { c.destroy(); } catch (_) {} });
@@ -3267,10 +3394,14 @@ document.getElementById("exportXlsxBtn").onclick = () => {
   toast("Master Excel dataset downloaded");
 };
 
-async function importWorkbook(arrayBuffer) {
+async function importWorkbook(arrayBuffer, opts = {}) {
+  const silentOverlay = !!opts.silentOverlay;
+  setTopLoading(true);
   try {
-    setImportProgress(35, "Reading workbook…");
-    await new Promise(r => setTimeout(r, 40));
+    if (!silentOverlay) {
+      setImportProgress(35, "Reading workbook…");
+      await new Promise(r => setTimeout(r, 40));
+    }
     const wb = XLSX.read(arrayBuffer, { type: "array" });
     const excludeSet = new Set(); let dbRows = null;
     const prod = [], mis = [], stats = {};
@@ -3284,8 +3415,10 @@ async function importWorkbook(arrayBuffer) {
       if (t === "database" || t === "people" || t === "team") { dbRows = XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: "" }); wb.Sheets[n] = null; continue; }
       const isProd = t.includes("productivity"), isMis = t.includes("mistake");
       if (!isProd && !isMis) continue;
-      setImportProgress(60, `Processing "${n}"…`);
-      await new Promise(r => setTimeout(r, 20));
+      if (!silentOverlay) {
+        setImportProgress(60, `Processing "${n}"…`);
+        await new Promise(r => setTimeout(r, 20));
+      }
       const isIpa = t.includes("ipa");
       const platform = isIpa ? "IPA" : "Legacy";
       const sheetScope = isIpa ? "ipa" : (t.includes("internal") ? "internal" : "global");
@@ -3350,12 +3483,15 @@ async function importWorkbook(arrayBuffer) {
     const data = { people, prod: prod.filter(r => valid.has(r.name)), mis: cleanMis.filter(r => valid.has(r.name)), builtIn: false };
     const ds = [...new Set(data.prod.map(r => r.date))].sort();
     if (ds.length) { STATE.fullStart = STATE.start = ds[0]; STATE.fullEnd = STATE.end = ds[ds.length - 1]; startDate.value = STATE.start; endDate.value = STATE.end; }
+    STATE.booting = false;
     STATE.loc = "all"; STATE.data = data; refreshLocFilter(); detectMode(); render();
-    setImportProgress(100, "Import complete"); setTimeout(hideImportOverlay, 350);
+    if (!silentOverlay) { setImportProgress(100, "Import complete"); setTimeout(hideImportOverlay, 350); }
     try { localStorage.setItem("op-data", JSON.stringify(data)); } catch (_) {}
     toast(`Loaded ${data.prod.length.toLocaleString()} productivity & ${data.mis.length.toLocaleString()} mistake rows`);
   } catch (err) {
     hideImportOverlay(); toast("Error parsing workbook: " + err.message, "warn");
+  } finally {
+    setTopLoading(false);
   }
 }
 
@@ -3397,7 +3533,23 @@ const PT = (() => {
   const fmtN = n => (n === undefined || n === null || isNaN(n)) ? "0" : (Number.isInteger(+n) ? (+n).toLocaleString() : (+n).toFixed(2));
 
   async function loadFromPath(path) {
-    try { const res = await fetch(path, { cache: "no-store" }); if (!res.ok) return; processUploadedFile(await res.arrayBuffer(), path.split("/").pop()); } catch (_) {}
+    setTopLoading(true);
+    setBtnLoading($("#ptReloadBtn"), true);
+    const dz = $("#ptDropzone");
+    const prevDz = dz ? dz.innerHTML : "";
+    if (dz && !ROWS.length && !dz.classList.contains("hide")) {
+      dz.innerHTML = renderSkeleton("progress", "Fetching Daily Progress snapshot…");
+    }
+    try {
+      const res = await fetch(path, { cache: "no-store" });
+      if (!res.ok) { if (dz && !ROWS.length && prevDz) dz.innerHTML = prevDz; return; }
+      processUploadedFile(await res.arrayBuffer(), path.split("/").pop());
+    } catch (_) {
+      if (dz && !ROWS.length && prevDz) dz.innerHTML = prevDz;
+    } finally {
+      setBtnLoading($("#ptReloadBtn"), false);
+      setTopLoading(false);
+    }
   }
   function processUploadedFile(buf, filename) {
     const wb = XLSX.read(buf, { type: "array" });
@@ -3628,7 +3780,8 @@ function requireAdmin(actionLabel = "make admin changes") {
     const password = document.getElementById("admPass").value;
     if (!email || !password) { errEl.textContent = "Enter admin email and password."; return; }
     const subBtn = document.getElementById("adminAuthSubmit");
-    subBtn.disabled = true;
+    setBtnLoading(subBtn, true);
+    setTopLoading(true);
     try {
       if (!sbClient()) throw new Error("Supabase unavailable");
       const { data, error } = await sbClient().auth.signInWithPassword({ email, password });
@@ -3655,7 +3808,8 @@ function requireAdmin(actionLabel = "make admin changes") {
       await new Promise(r => setTimeout(r, 500));
       errEl.textContent = safeErrMsg(err, "Authentication failed.");
     } finally {
-      subBtn.disabled = false;
+      setBtnLoading(subBtn, false);
+      setTopLoading(false);
     }
   };
   document.getElementById("adminToggleBtn").onclick = async () => {
@@ -3686,6 +3840,8 @@ function wirePublish() {
     const ferr = safeUploadCheck(file, [".xlsx", ".xls"], 15 * 1024 * 1024);
     if (ferr) { toast(ferr, "warn"); return; }
     showImportOverlay("Publishing Workbook");
+    setBtnLoading(btn, true);
+    setTopLoading(true);
     try {
       setImportProgress(20, "Uploading to Supabase…");
       const { error } = await sbClient().storage.from(LIVE_BUCKET).upload(LIVE_PATH, file, { upsert: true, contentType: file.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -3694,6 +3850,9 @@ function wirePublish() {
       await importWorkbook(await file.arrayBuffer());
     } catch (err) {
       hideImportOverlay(); toast(safeErrMsg(err, "Publish failed."), "warn");
+    } finally {
+      setBtnLoading(btn, false);
+      setTopLoading(false);
     }
   };
 }
@@ -3945,6 +4104,11 @@ const ATT = (() => {
   const mapLeaveToDb = lv => ({ id: lv.id, emp_id: lv.empId, emp_name: cleanMemberName(lv.employeeName), leave_type: lv.leaveType || "Casual Leave", dates: lv.dates || [], days_count: Number(lv.daysCount || 1), status: lv.status || "Approved", reason: lv.reason || "", proof_data: safeDataImageUrl(lv.screenshot) || null, updated_at: new Date().toISOString() });
 
   async function syncFromSupabase(silent = true) {
+    const syncBtn = !silent ? document.getElementById("attQuickSyncBtn") : null;
+    setTopLoading(true);
+    if (syncBtn) setBtnLoading(syncBtn, true);
+    const subBox = (!silent && STATE.view === "attendance") ? document.getElementById("attSubContent") : null;
+    if (subBox) subBox.innerHTML = renderSkeleton(subtab === "overview" ? "attendance" : "table", "Syncing live records from Supabase…");
     const prevBalances = {};
     const collectBal = list => {
       if (!Array.isArray(list)) return;
@@ -4006,9 +4170,13 @@ const ATT = (() => {
       saveLocal();
       bindRealtime();
       if (!silent) toast("Synced live data from Supabase");
-      if (STATE.view === "attendance") render();
+      if (STATE.view === "attendance" && !STATE.booting) render();
     } catch (_) {
       sbMode = "needs_setup"; updateSbBadge();
+      if (STATE.view === "attendance" && !STATE.booting && !silent) render();
+    } finally {
+      if (syncBtn) setBtnLoading(syncBtn, false);
+      setTopLoading(false);
     }
   }
 
@@ -4495,7 +4663,11 @@ const ATT = (() => {
     if (!(await requireAdmin("import leave balances"))) return;
     const ferr = safeUploadCheck(f, [".xlsx", ".xls", ".csv"], 15 * 1024 * 1024);
     if (ferr) { toast(ferr, "warn"); return; }
+    setTopLoading(true);
+    const live = liveSubBox(box);
+    if (live) live.innerHTML = renderSkeleton("attendance", "Updating leave balances…");
     const rd = new FileReader();
+    rd.onerror = () => { setTopLoading(false); renderOverview(box); toast("Failed to read leave balance file.", "warn"); };
     rd.onload = async ev => {
       try {
         const wb = XLSX.read(ev.target.result, {
@@ -4596,6 +4768,7 @@ const ATT = (() => {
 
         if (!updated.length) {
           toast("No matching team members found in the uploaded Leave Balance file.", "warn");
+          renderOverview(box);
           return;
         }
         await dbUpsertEmployeesBatch(updated);
@@ -4603,6 +4776,9 @@ const ATT = (() => {
         renderOverview(box);
       } catch (err) {
         toast(safeErrMsg(err, "Leave balance import error."), "warn");
+        renderOverview(box);
+      } finally {
+        setTopLoading(false);
       }
     };
     if (f.name.toLowerCase().endsWith(".csv")) rd.readAsText(f); else rd.readAsArrayBuffer(f);
@@ -5113,11 +5289,17 @@ const ATT = (() => {
           reason: sanitizeText(leaveDraft.reason, 250),
           screenshot: safeDataImageUrl(leaveProofData) || null, submittedAt: new Date().toISOString()
         };
-        await dbUpsertLeave(rec);
-        const defD = activeDate || businessDateStr();
-        leaveDraft = { empId: emp.id, leaveType: "Casual Leave", customType: "", status: "Approved", dayWeight: 1, startDate: defD, endDate: defD, endSynced: true, skipWeekOffs: true, extraDates: [], excludedDates: [], reason: "", proofName: "" };
-        leaveProofData = null;
-        toast("Leave record saved"); renderLeaves(box);
+        const subBtn = document.getElementById("lvSubmitBtn");
+        setBtnLoading(subBtn, true); setTopLoading(true);
+        try {
+          await dbUpsertLeave(rec);
+          const defD = activeDate || businessDateStr();
+          leaveDraft = { empId: emp.id, leaveType: "Casual Leave", customType: "", status: "Approved", dayWeight: 1, startDate: defD, endDate: defD, endSynced: true, skipWeekOffs: true, extraDates: [], excludedDates: [], reason: "", proofName: "" };
+          leaveProofData = null;
+          toast("Leave record saved"); renderLeaves(box);
+        } finally {
+          setBtnLoading(subBtn, false); setTopLoading(false);
+        }
       };
     }
 
@@ -5135,13 +5317,17 @@ const ATT = (() => {
       box.querySelectorAll("[data-lv-approve]").forEach(b => b.onclick = async () => {
         if (!(await requireAdmin("approve this leave record"))) return;
         const lv = leaves.find(x => x.id === b.dataset.lvApprove); if (!lv) return;
-        await dbUpsertLeave({ ...lv, status: "Approved" }); toast("Leave approved"); renderLeaves(box);
+        setBtnLoading(b, true); setTopLoading(true);
+        try { await dbUpsertLeave({ ...lv, status: "Approved" }); toast("Leave approved"); renderLeaves(box); }
+        finally { setBtnLoading(b, false); setTopLoading(false); }
       });
       box.querySelectorAll("[data-lv-del]").forEach(b => b.onclick = async () => {
         if (!(await requireAdmin("delete this leave record"))) return;
         const lv = leaves.find(x => x.id === b.dataset.lvDel);
         if (lv && !confirm(`Delete leave record for "${cleanMemberName(lv.employeeName)}" (${(lv.dates || []).join(", ")})?`)) return;
-        await dbDeleteLeave(b.dataset.lvDel); toast("Leave deleted"); renderLeaves(box);
+        setBtnLoading(b, true); setTopLoading(true);
+        try { await dbDeleteLeave(b.dataset.lvDel); toast("Leave deleted"); renderLeaves(box); }
+        finally { setBtnLoading(b, false); setTopLoading(false); }
       });
       box.querySelectorAll("[data-lv-edit]").forEach(b => b.onclick = async () => {
         if (!(await requireAdmin("edit this leave record"))) return;
@@ -5511,7 +5697,11 @@ const ATT = (() => {
     if (!(await requireAdmin("import a roster schedule"))) return;
     const ferr = safeUploadCheck(f, [".xlsx", ".xls", ".csv"], 15 * 1024 * 1024);
     if (ferr) { toast(ferr, "warn"); return; }
+    setTopLoading(true);
+    const live = liveSubBox(box);
+    if (live) live.innerHTML = renderSkeleton("table", "Importing roster schedule…");
     const rd = new FileReader();
+    rd.onerror = () => { setTopLoading(false); renderRosters(box); toast("Failed to read roster file.", "warn"); };
     rd.onload = async ev => {
       try {
         const wb = XLSX.read(ev.target.result, {
@@ -5604,6 +5794,7 @@ const ATT = (() => {
 
         if (!batch.length) {
           toast("No matching team members with Roster Off (RO / Roaster-off) found in workbook", "warn");
+          renderRosters(box);
           return;
         }
 
@@ -5621,6 +5812,9 @@ const ATT = (() => {
         renderRosters(box);
       } catch (err) {
         toast(safeErrMsg(err, "Roster parse error."), "warn");
+        renderRosters(box);
+      } finally {
+        setTopLoading(false);
       }
     };
     if (f.name.toLowerCase().endsWith(".csv")) rd.readAsText(f); else rd.readAsArrayBuffer(f);
@@ -6110,6 +6304,10 @@ function render() {
   updateTopbarContext();
   const el = document.getElementById("mainContentArea");
   el.innerHTML = "";
+  if (STATE.booting) {
+    el.innerHTML = renderSkeleton(STATE.view);
+    return;
+  }
   if (STATE.view === "attendance") ATT.renderView(el);
   else (VIEWS[STATE.view] || VIEWS.overview)(el, activeRows());
 }
@@ -6220,15 +6418,22 @@ window.addEventListener("hashchange", () => { updateAdminUI(); render(); });
   updateAdminUI();
   wirePublish();
 
-  /* Boot attendance tracker (Supabase Live or Local 21-member seed) */
-  await ATT.syncFromSupabase(true);
-
-  if (liveConfigured()) {
-    try {
-      const liveBuf = await fetchLiveFile();
-      if (liveBuf) { await importWorkbook(liveBuf); return; }
-    } catch (_) {}
+  /* Boot attendance tracker + live workbook in parallel while shimmer skeleton is active */
+  try {
+    const [, liveBuf] = await Promise.all([
+      ATT.syncFromSupabase(true),
+      liveConfigured() ? fetchLiveFile().catch(() => null) : Promise.resolve(null)
+    ]);
+    if (liveBuf && !(STATE.data && Array.isArray(STATE.data.prod) && STATE.data.prod.length > 0)) {
+      await importWorkbook(liveBuf, { silentOverlay: true });
+      return;
+    }
+  } catch (_) {
+  } finally {
+    STATE.booting = false;
+    setTopLoading(false);
   }
+  if (STATE.data && Array.isArray(STATE.data.prod) && STATE.data.prod.length > 0) { render(); return; }
   const saved = safeJsonParse(localStorage.getItem("op-data"), null);
   STATE.data = saved && saved.prod ? saved : { people: [], prod: [], mis: [], builtIn: false };
   if (STATE.data && STATE.data.people) STATE.data.people.forEach(p => { p.loc = normLoc(p.loc); });
