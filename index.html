@@ -1975,49 +1975,64 @@ function killCharts() {
 }
 
 /* ============================================================================
-   LEGACY SCORING (100% preserved)
+   CANONICAL LEGACY (GLOBAL) & IPA SCORING ENGINES
    ============================================================================ */
 const SCORE_EXPONENT = 3;
-function finalScore(prod, errFrac) {
-  const f = Math.min(1, Math.max(0, errFrac || 0));
-  return prod * Math.pow(1 - f, SCORE_EXPONENT);
+function clampRate(errFrac) {
+  return Math.min(1, Math.max(0, Number(errFrac) || 0));
+}
+function finalScore(prod, errFrac, isIpa = false) {
+  const p = Number(prod) || 0;
+  const f = clampRate(errFrac);
+  if (isIpa && p < 0) return p * Math.pow(1 + f, SCORE_EXPONENT);
+  return p * Math.pow(1 - f, SCORE_EXPONENT);
 }
 function possiblePoints(totalProd, explicitPossible) {
-  return explicitPossible > 0 ? explicitPossible : totalProd * 6;
+  return explicitPossible > 0 ? explicitPossible : Math.max(0, totalProd) * 6;
+}
+function legacyRowMetrics(r, dayMistakePts = 0) {
+  const prod = Number(r.productivity ?? r.prod) || 0;
+  const poss = Number(r.possible) > 0 ? Number(r.possible) : 0;
+  let errPts = 0, errFrac = 0, effPoss = poss;
+  if (r.hasErrorPoints) {
+    errPts = Math.max(0, Number(r.errorPoints) || 0);
+    errFrac = poss > 0 ? clampRate(errPts / poss) : (r.hasErrorRate ? clampRate(r.errorRate) : 0);
+  } else if (poss > 0) {
+    errPts = Math.max(0, Number(dayMistakePts) || 0);
+    errFrac = (r.hasErrorRate && errPts === 0) ? clampRate(r.errorRate) : clampRate(errPts / poss);
+  } else if (r.hasErrorRate) {
+    errFrac = clampRate(r.errorRate);
+    errPts = Math.max(0, Number(dayMistakePts) || 0);
+  } else {
+    errPts = Math.max(0, Number(dayMistakePts) || 0);
+    effPoss = possiblePoints(prod, 0);
+    errFrac = effPoss > 0 ? clampRate(errPts / effPoss) : 0;
+  }
+  return { prod, errPts, possible: effPoss, errFrac, rowScore: finalScore(prod, errFrac, false) };
+}
+function ipaRowMetrics(r, dayMistakePts = 0) {
+  const prod = Number(r.productivity ?? r.prod) || 0;
+  const poss = Number(r.possible) > 0 ? Number(r.possible) : 0;
+  let errPts = 0, errFrac = 0;
+  if (r.hasErrorPoints && poss > 0) {
+    errPts = Math.max(0, Number(r.errorPoints) || 0);
+    errFrac = clampRate(errPts / poss);
+  } else if (r.hasErrorRate) {
+    errFrac = clampRate(r.errorRate);
+    errPts = r.hasErrorPoints ? Math.max(0, Number(r.errorPoints) || 0) : Math.max(0, Number(dayMistakePts) || 0);
+  } else if (poss > 0) {
+    errPts = Math.max(0, Number(dayMistakePts) || 0);
+    errFrac = clampRate(errPts / poss);
+  } else {
+    errPts = Math.max(0, Number(dayMistakePts) || 0);
+    errFrac = 0;
+  }
+  return { prod, errPts, possible: poss, errFrac, rowScore: finalScore(prod, errFrac, true) };
 }
 
 function activeRows() {
-  if (STATE.view === "overview" && STATE.dashMode === "ipa") return computeIpaDashboardData().analysts;
-  if (STATE.view === "overview" && STATE.dashMode === "internal") return mePersonStats({ scope: "internal" });
-  const d = STATE.data || { people: [], prod: [], mis: [] };
-  const hasLegacy = (d.prod || []).some(r => r.platform !== "IPA");
-  const names = new Set(d.people.filter(p => STATE.loc === "all" || p.loc === STATE.loc).map(p => p.name));
-  const prodMap = new Map(), possMap = new Map();
-  d.prod.forEach(r => {
-    if (hasLegacy && r.platform === "IPA") return;
-    if (r.date < STATE.start || r.date > STATE.end) return;
-    if (!names.has(r.name)) return;
-    prodMap.set(r.name, (prodMap.get(r.name) || 0) + r.productivity);
-    if (r.possible > 0) possMap.set(r.name, (possMap.get(r.name) || 0) + r.possible);
-  });
-  const misMap = new Map();
-  d.mis.forEach(m => {
-    if (hasLegacy && m.platform === "IPA") return;
-    if (m.date < STATE.start || m.date > STATE.end) return;
-    if (!names.has(m.name)) return;
-    misMap.set(m.name, (misMap.get(m.name) || 0) + 1);
-  });
-  const rows = [];
-  d.people.forEach(p => {
-    if (STATE.loc !== "all" && p.loc !== STATE.loc) return;
-    const totalProd = prodMap.get(p.name) || 0;
-    if (totalProd === 0) return;
-    const mistakes = misMap.get(p.name) || 0;
-    const possible = possiblePoints(totalProd, possMap.get(p.name) || 0);
-    const er = possible ? (mistakes / possible) * 100 : 0;
-    rows.push({ ...p, mp: totalProd, errors: mistakes, possible, er, score: finalScore(totalProd, er / 100) });
-  });
-  return rows.sort((a, b) => b.score - a.score);
+  if (STATE.dashMode === "ipa") return computeIpaDashboardData().analysts;
+  return computeLegacyDashboardData({ scope: STATE.dashMode === "internal" ? "internal" : "global" }).analysts;
 }
 
 function medianArr(arr) {
@@ -2044,68 +2059,177 @@ function getInternalNameSet() {
   return s;
 }
 
-function mePersonStats(opts = {}) {
+function isSpecialistMember(name, role) {
+  if (role === "spec") return true;
+  return typeof SPECIALIST_ALLOW !== "undefined" && SPECIALIST_ALLOW.some(sp => normSpecialistKey(sp) === normSpecialistKey(name));
+}
+
+function computeLegacyDashboardData(opts = {}) {
   const scope = opts.scope || "global";
   const d = STATE.data || { people: [], prod: [], mis: [] };
   const hasLegacy = (d.prod || []).some(r => r.platform !== "IPA");
   const internalSet = scope === "internal" ? getInternalNameSet() : null;
   const peopleByName = {};
-  d.people.forEach(p => { peopleByName[p.name] = p; });
-  const names = new Set(d.people.filter(p => (STATE.loc === "all" || p.loc === STATE.loc) && (!internalSet || internalSet.has(normLoginKey(p.name)))).map(p => p.name));
-  const dailyByName = {}, possByName = {};
-  d.prod.forEach(r => {
-    if (hasLegacy && r.platform === "IPA") return;
-    if (r.date < STATE.start || r.date > STATE.end) return;
-    if (!names.has(r.name)) return;
-    const byDay = dailyByName[r.name] || (dailyByName[r.name] = {});
-    byDay[r.date] = (byDay[r.date] || 0) + r.productivity;
-    if (r.possible > 0) possByName[r.name] = (possByName[r.name] || 0) + r.possible;
+  (d.people || []).forEach(p => { peopleByName[p.name] = p; });
+  const inRange = dt => (!STATE.start || dt >= STATE.start) && (!STATE.end || dt <= STATE.end);
+  const matchLoc = (rowLoc, name) => {
+    if (STATE.loc === "all") return true;
+    const tag = normLoc(rowLoc);
+    if (tag) return tag === STATE.loc;
+    return normLoc((peopleByName[name] || {}).loc) === STATE.loc;
+  };
+
+  const legProdAll = (d.prod || []).filter(r => (!hasLegacy || r.platform !== "IPA") && inRange(r.date));
+  const legMisAll = (d.mis || []).filter(m => (!hasLegacy || m.platform !== "IPA") && inRange(m.date));
+
+  const misPtsByDayAnalyst = new Map();
+  legMisAll.forEach(m => {
+    const key = m.date + "|" + m.name;
+    misPtsByDayAnalyst.set(key, (misPtsByDayAnalyst.get(key) || 0) + (Number(m.errorPoints) || 1));
   });
-  const errByName = {};
-  d.mis.forEach(m => {
-    if (hasLegacy && m.platform === "IPA") return;
-    if (m.date < STATE.start || m.date > STATE.end) return;
-    if (!names.has(m.name)) return;
-    errByName[m.name] = (errByName[m.name] || 0) + 1;
+
+  // Aggregate to canonical per-analyst-day across full population (so Delta From Median stays anchored)
+  const popDayMap = new Map();
+  legProdAll.forEach(r => {
+    const key = r.date + "|" + r.name;
+    if (!popDayMap.has(key)) popDayMap.set(key, { date: r.date, name: r.name, loc: normLoc(r.loc || (peopleByName[r.name] || {}).loc), tl: r.tl || (peopleByName[r.name] || {}).tl || "", prod: 0, possible: 0, errorPoints: 0, hasErrorPoints: false, errWeighted: 0, hasErrorRate: false });
+    const b = popDayMap.get(key);
+    b.prod += (Number(r.productivity) || 0);
+    if (r.possible > 0) b.possible += Number(r.possible);
+    if (r.hasErrorPoints) { b.errorPoints += Number(r.errorPoints) || 0; b.hasErrorPoints = true; }
+    if (r.hasErrorRate) { b.errWeighted += (Number(r.errorRate) || 0); b.hasErrorRate = true; }
   });
-  return Object.keys(dailyByName).map(name => {
-    const p = peopleByName[name] || {};
-    const dailies = Object.values(dailyByName[name]);
-    const medProd = medianArr(dailies);
-    const totProd = dailies.reduce((s, v) => s + v, 0);
-    const errs = errByName[name] || 0;
-    const poss = possiblePoints(totProd, possByName[name] || 0);
-    const errFrac = poss ? errs / poss : 0;
+
+  const popAnalystDays = [];
+  const allDayRows = [];
+  popDayMap.forEach((b, key) => {
+    const m = legacyRowMetrics(b, misPtsByDayAnalyst.get(key) || 0);
+    const p = peopleByName[b.name] || {};
+    const isSpec = isSpecialistMember(b.name, p.role);
+    const row = { ...b, ...m, role: isSpec ? "spec" : (p.role || "analyst"), isSpec };
+    allDayRows.push(row);
+    if (!isSpec) popAnalystDays.push(row);
+  });
+
+  const popMedProd = medianArr(popAnalystDays.map(x => x.prod));
+  const popMedEr = medianArr(popAnalystDays.map(x => x.errFrac * 100));
+  const popMedScore = medianArr(popAnalystDays.map(x => x.rowScore));
+
+  // Scope filter (location + internal vs global)
+  const scopedDayRows = allDayRows.filter(r => matchLoc(r.loc, r.name) && (!internalSet || internalSet.has(normLoginKey(r.name))));
+  const scopedAnalystDays = scopedDayRows.filter(r => !r.isSpec);
+
+  const byA = new Map();
+  const dayBuckets = new Map();
+  scopedDayRows.forEach(r => {
+    let bucket = byA.get(r.name);
+    if (!bucket) {
+      const p = peopleByName[r.name] || {};
+      bucket = {
+        id: p.id || ("p" + r.name.replace(/[^a-z0-9]/gi, "").slice(0, 12)),
+        name: r.name, role: r.role, isSpec: r.isSpec,
+        loc: r.loc || normLoc(p.loc), am: p.am || "", tl: r.tl || p.tl || "", home: p.home || "Legacy",
+        daysProd: [], daysScore: [], daysEr: [], errPtsSum: 0, possibleSum: 0, prodSum: 0, days: 0
+      };
+      byA.set(r.name, bucket);
+    }
+    bucket.daysProd.push(r.prod);
+    bucket.daysScore.push(r.rowScore);
+    bucket.daysEr.push(r.errFrac);
+    bucket.errPtsSum += r.errPts;
+    bucket.possibleSum += r.possible;
+    bucket.prodSum += r.prod;
+    bucket.days++;
+
+    if (!r.isSpec) {
+      if (!dayBuckets.has(r.date)) dayBuckets.set(r.date, []);
+      dayBuckets.get(r.date).push(r);
+    }
+  });
+
+  const allMembers = [...byA.values()].map(b => {
+    const mp = medianArr(b.daysProd);
+    const score = medianArr(b.daysScore);
+    const erFrac = b.possibleSum > 0 ? clampRate(b.errPtsSum / b.possibleSum) : medianArr(b.daysEr);
+    const er = erFrac * 100;
+    const medEr = medianArr(b.daysEr) * 100;
     return {
-      id: p.id || ("p" + name.replace(/[^a-z0-9]/gi, "").slice(0, 12)),
-      name, role: p.role || "analyst", loc: p.loc || "",
-      am: p.am || "", tl: p.tl || "", home: p.home || "Legacy",
-      mp: medProd, errors: errs, possible: poss, tasks: 0,
-      er: errFrac * 100, score: finalScore(medProd, errFrac)
+      id: b.id, name: b.name, role: b.role, loc: b.loc, am: b.am, tl: b.tl, home: b.home,
+      mp, errors: Math.round(b.errPtsSum * 10) / 10, possible: b.possibleSum, tasks: 0, days: b.days,
+      er, medEr, score,
+      deltaScore: score - popMedScore,
+      deltaEr: er - popMedEr
     };
   }).sort((a, b) => b.score - a.score);
+
+  const analysts = allMembers.filter(r => !isSpecialistMember(r.name, r.role));
+  const topSpec = allMembers.find(r => r.role === "spec") || null;
+  const scopedNames = new Set(allMembers.map(r => r.name));
+  const misScoped = legMisAll.filter(m => scopedNames.has(m.name));
+  const varCounts = {};
+  misScoped.forEach(m => {
+    const v = m.variable || "Other";
+    varCounts[v] = (varCounts[v] || 0) + 1;
+  });
+
+  const days = [...dayBuckets.keys()].sort();
+  const dailyProd = [], dailyEr = [], dailyScore = [], dailyErrCounts = [];
+  days.forEach(dt => {
+    const dr = dayBuckets.get(dt) || [];
+    const dErrPts = dr.reduce((s, x) => s + x.errPts, 0);
+    const dPoss = dr.reduce((s, x) => s + x.possible, 0);
+    dailyProd.push(medianArr(dr.map(x => x.prod)));
+    dailyScore.push(medianArr(dr.map(x => x.rowScore)));
+    dailyErrCounts.push(Math.round(dErrPts * 10) / 10);
+    dailyEr.push(dPoss > 0 ? (dErrPts / dPoss) * 100 : medianArr(dr.map(x => x.errFrac)) * 100);
+  });
+
+  const totAnalystErrPts = scopedAnalystDays.reduce((s, x) => s + x.errPts, 0);
+  const totAnalystPoss = scopedAnalystDays.reduce((s, x) => s + x.possible, 0);
+  const totAllErrPts = scopedDayRows.reduce((s, x) => s + x.errPts, 0);
+
+  return {
+    allMembers, analysts, topSpec, names: scopedNames,
+    popMedProd, popMedEr, popMedScore,
+    kpiProd: medianArr(scopedAnalystDays.map(x => x.prod)),
+    kpiEr: medianArr(scopedAnalystDays.map(x => x.errFrac * 100)),
+    overallErrPct: totAnalystPoss > 0 ? (totAnalystErrPts / totAnalystPoss) * 100 : 0,
+    kpiScore: medianArr(scopedAnalystDays.map(x => x.rowScore)),
+    analystDaysCount: scopedAnalystDays.length,
+    totalErr: Math.round(totAllErrPts * 10) / 10,
+    dailyProd, dailyEr, dailyScore, dailyErrCounts,
+    varSorted: Object.entries(varCounts).sort((a, b) => b[1] - a[1])
+  };
 }
 
-/* Full IPA Engine — exact calculation parity with bdqadashboard.netlify.app + Include Legacy toggle */
-function ipaRowErrRate(r, dayErrs) {
-  if (r.hasErrorRate) return Math.min(1, Math.max(0, Number(r.errorRate) || 0));
-  if (r.possible > 0) return Math.min(1, Math.max(0, (dayErrs || 0) / r.possible));
-  return 0;
+function mePersonStats(opts = {}) {
+  return computeLegacyDashboardData(opts).allMembers;
 }
-function computeIpaOverallErrorRate(r1Rows, errCountByKey, totalErrors) {
-  let totalPossible = 0;
-  r1Rows.forEach(r => {
-    const key = r.date + "|" + r.name;
-    const errs = errCountByKey.get(key) || 0;
-    const rate = ipaRowErrRate(r, errs);
-    if (errs > 0 && rate > 0) totalPossible += errs / rate;
-    else if (!r.hasErrorRate && r.possible > 0) totalPossible += r.possible;
+
+/* Full IPA Engine — exact calculation parity with canonical ipa_task_portal_analyst_daily_scores */
+function ipaRowErrRate(r, dayErrs) {
+  return ipaRowMetrics(r, dayErrs).errFrac;
+}
+function computeIpaOverallErrorRate(rows, errCountByKey, totalErrors) {
+  let totalPossible = 0, weightedRateTasks = 0, sumTasks = 0;
+  const rates = [];
+  rows.forEach(r => {
+    const errs = r.hasErrorPoints ? r.errorPoints : (errCountByKey.get(r.date + "|" + r.name) || 0);
+    const m = ipaRowMetrics(r, errs);
+    rates.push(m.errFrac);
+    if (m.possible > 0) totalPossible += m.possible;
+    else if (m.errPts > 0 && m.errFrac > 0) totalPossible += m.errPts / m.errFrac;
+    if ((r.tasks || 0) > 0) {
+      weightedRateTasks += (r.tasks || 0) * m.errFrac;
+      sumTasks += (r.tasks || 0);
+    }
   });
-  return totalPossible > 0 ? totalErrors / totalPossible : 0;
+  if (totalPossible > 0 && totalErrors > 0) return clampRate(totalErrors / totalPossible);
+  if (sumTasks > 0) return clampRate(weightedRateTasks / sumTasks);
+  return rates.length ? medianArr(rates) : 0;
 }
 function computeIpaDashboardData() {
   const d = STATE.data || { people: [], prod: [], mis: [] };
-  const specKeys = new Set(SPECIALIST_ALLOW.map(normSpecialistKey));
   const peopleByName = {};
   (d.people || []).forEach(p => { peopleByName[p.name] = p; });
 
@@ -2117,10 +2241,10 @@ function computeIpaDashboardData() {
   };
   const inRange = dt => (!STATE.start || dt >= STATE.start) && (!STATE.end || dt <= STATE.end);
 
-  const ipaProdRaw = (d.prod || []).filter(r => r.platform === "IPA" && inRange(r.date) && matchLoc(r.loc, r.name));
-  const ipaMisRaw = (d.mis || []).filter(m => m.platform === "IPA" && inRange(m.date) && matchLoc(m.loc, m.name));
+  const ipaProdWindow = (d.prod || []).filter(r => r.platform === "IPA" && inRange(r.date));
+  const ipaMisWindow = (d.mis || []).filter(m => m.platform === "IPA" && inRange(m.date));
 
-  const hasDedicatedLeads = ipaProdRaw.some(r => IPA_DEDICATED_LEADS.has(String(r.tl || (peopleByName[r.name] || {}).tl || "").toLowerCase()));
+  const hasDedicatedLeads = ipaProdWindow.some(r => IPA_DEDICATED_LEADS.has(String(r.tl || (peopleByName[r.name] || {}).tl || "").toLowerCase()));
   const allowRow = (name, rowTl) => {
     if (STATE.includeLegacy) return true;
     const home = (peopleByName[name] || {}).home || "IPA";
@@ -2132,8 +2256,30 @@ function computeIpaDashboardData() {
     return true;
   };
 
-  const r1All = ipaProdRaw.filter(r => allowRow(r.name, r.tl));
-  const r2All = ipaMisRaw.filter(m => allowRow(m.name, m.tl));
+  // Compute full-population IPA analyst-day rows in selected window (for canonical Median & Delta From Median)
+  const popMisByDayAnalyst = new Map();
+  ipaMisWindow.forEach(m => {
+    if (!allowRow(m.name, m.tl)) return;
+    const key = m.date + "|" + m.name;
+    popMisByDayAnalyst.set(key, (popMisByDayAnalyst.get(key) || 0) + (Number(m.errorPoints) || 1));
+  });
+  const popAnalystDayScores = [], popAnalystDayProds = [], popAnalystDayErs = [];
+  ipaProdWindow.forEach(r => {
+    if (!allowRow(r.name, r.tl)) return;
+    const p = peopleByName[r.name] || {};
+    if (isSpecialistMember(r.name, p.role)) return;
+    const m = ipaRowMetrics(r, popMisByDayAnalyst.get(r.date + "|" + r.name) || 0);
+    popAnalystDayProds.push(m.prod);
+    popAnalystDayErs.push(m.errFrac * 100);
+    popAnalystDayScores.push(m.rowScore);
+  });
+  const popMedProd = medianArr(popAnalystDayProds);
+  const popMedEr = medianArr(popAnalystDayErs);
+  const popMedScore = medianArr(popAnalystDayScores);
+
+  // Scope by location
+  const r1All = ipaProdWindow.filter(r => matchLoc(r.loc, r.name) && allowRow(r.name, r.tl));
+  const r2All = ipaMisWindow.filter(m => matchLoc(m.loc, m.name) && allowRow(m.name, m.tl));
 
   const errByDayAnalyst = new Map();
   const errByName = new Map();
@@ -2141,48 +2287,56 @@ function computeIpaDashboardData() {
   const dayErrCountsMap = new Map();
 
   r2All.forEach(m => {
+    const pts = Number(m.errorPoints) || 1;
     const key = m.date + "|" + m.name;
-    errByDayAnalyst.set(key, (errByDayAnalyst.get(key) || 0) + 1);
-    errByName.set(m.name, (errByName.get(m.name) || 0) + 1);
-    dayErrCountsMap.set(m.date, (dayErrCountsMap.get(m.date) || 0) + 1);
+    errByDayAnalyst.set(key, (errByDayAnalyst.get(key) || 0) + pts);
+    errByName.set(m.name, (errByName.get(m.name) || 0) + pts);
+    dayErrCountsMap.set(m.date, (dayErrCountsMap.get(m.date) || 0) + pts);
     const v = m.variable || "Other";
     varCounts[v] = (varCounts[v] || 0) + 1;
   });
 
   const byA = new Map();
   const dayR1Map = new Map();
-  let sumProdAll = 0, sumScoreAll = 0, sumTasksAll = 0;
-  const allRates = [];
+  const scopedAnalystProds = [], scopedAnalystErs = [], scopedAnalystScores = [];
+  let sumProdAll = 0, sumScoreAll = 0, sumTasksAll = 0, sumErrPtsAll = 0;
 
   r1All.forEach(r => {
     const dayErrs = errByDayAnalyst.get(r.date + "|" + r.name) || 0;
-    const errRate = ipaRowErrRate(r, dayErrs);
-    const rowScore = r.productivity * Math.pow(1 - errRate, SCORE_EXPONENT);
-    sumProdAll += r.productivity;
-    sumScoreAll += rowScore;
+    const m = ipaRowMetrics(r, dayErrs);
+    const p = peopleByName[r.name] || {};
+    const isSpec = isSpecialistMember(r.name, p.role);
+    sumProdAll += m.prod;
+    sumScoreAll += m.rowScore;
     sumTasksAll += (r.tasks || 0);
-    allRates.push(errRate);
+    sumErrPtsAll += m.errPts;
+    if (!isSpec) {
+      scopedAnalystProds.push(m.prod);
+      scopedAnalystErs.push(m.errFrac * 100);
+      scopedAnalystScores.push(m.rowScore);
+    }
 
     let bucket = byA.get(r.name);
     if (!bucket) {
-      const p = peopleByName[r.name] || {};
       bucket = {
         id: p.id || ("p" + r.name.replace(/[^a-z0-9]/gi, "").slice(0, 12)),
         name: r.name,
-        role: p.role || "analyst",
+        role: isSpec ? "spec" : (p.role || "analyst"),
         loc: normLoc(r.loc || p.loc),
         am: p.am || "",
         tl: r.tl || p.tl || "",
         home: p.home || "IPA",
-        prodSum: 0, finalScoreSum: 0, taskSum: 0, days: 0, errRates: [], rows: []
+        daysProd: [], daysScore: [], daysEr: [], possibleSum: 0, errPtsSum: 0, taskSum: 0, days: 0, rows: []
       };
       byA.set(r.name, bucket);
     }
-    bucket.prodSum += r.productivity;
-    bucket.finalScoreSum += rowScore;
+    bucket.daysProd.push(m.prod);
+    bucket.daysScore.push(m.rowScore);
+    bucket.daysEr.push(m.errFrac);
+    bucket.possibleSum += m.possible;
+    bucket.errPtsSum += m.errPts;
     bucket.taskSum += (r.tasks || 0);
     bucket.days++;
-    bucket.errRates.push(errRate);
     bucket.rows.push(r);
 
     if (!dayR1Map.has(r.date)) dayR1Map.set(r.date, []);
@@ -2190,55 +2344,58 @@ function computeIpaDashboardData() {
   });
 
   const allMembers = [...byA.values()].map(b => {
-    const errs = errByName.get(b.name) || 0;
-    const meanProd = b.days ? b.prodSum / b.days : 0;
-    const meanScore = b.days ? b.finalScoreSum / b.days : 0;
-    const meanDailyErr = b.errRates.length ? b.errRates.reduce((s, v) => s + v, 0) / b.errRates.length : 0;
-    const overallErr = computeIpaOverallErrorRate(b.rows, errByDayAnalyst, errs);
-    const displayErrFrac = overallErr > 0 || errs === 0 ? (overallErr || (b.rows.some(r => r.hasErrorRate) ? meanDailyErr : 0)) : meanDailyErr;
+    const errs = Math.round((b.rows.some(r => r.hasErrorPoints) ? b.errPtsSum : (errByName.get(b.name) || 0)) * 10) / 10;
+    const mp = medianArr(b.daysProd);
+    const score = medianArr(b.daysScore);
+    const medErrFrac = medianArr(b.daysEr);
+    const overallErrFrac = b.possibleSum > 0
+      ? clampRate(errs / b.possibleSum)
+      : computeIpaOverallErrorRate(b.rows, errByDayAnalyst, errs);
+    const er = (overallErrFrac > 0 ? overallErrFrac : medErrFrac) * 100;
     return {
       id: b.id, name: b.name, role: b.role, loc: b.loc, am: b.am, tl: b.tl, home: b.home,
-      mp: meanProd, errors: errs, tasks: b.taskSum, days: b.days,
-      er: (errs > 0 && overallErr > 0 ? overallErr : meanDailyErr) * 100,
-      meanErrPct: displayErrFrac * 100,
-      score: meanScore
+      mp, errors: errs, possible: b.possibleSum, tasks: b.taskSum, days: b.days,
+      er, medEr: medErrFrac * 100, score,
+      deltaScore: score - popMedScore,
+      deltaEr: er - popMedEr
     };
   }).sort((a, b) => b.score - a.score);
 
-  const analysts = allMembers.filter(r => r.role === "analyst" && !specKeys.has(normSpecialistKey(r.name)));
+  const analysts = allMembers.filter(r => !isSpecialistMember(r.name, r.role));
   const topSpec = allMembers.find(r => r.role === "spec") || null;
 
   const days = [...dayR1Map.keys()].sort();
   const dailyProd = [], dailyEr = [], dailyScore = [], dailyErrCounts = [];
   days.forEach(dt => {
     const dr1 = dayR1Map.get(dt) || [];
-    const dc = dayErrCountsMap.get(dt) || 0;
-    let dpSum = 0, dsSum = 0;
-    dr1.forEach(r => {
-      const rate = ipaRowErrRate(r, errByDayAnalyst.get(dt + "|" + r.name) || 0);
-      dpSum += r.productivity;
-      dsSum += r.productivity * Math.pow(1 - rate, SCORE_EXPONENT);
-    });
-    dailyProd.push(dr1.length ? dpSum / dr1.length : 0);
-    dailyScore.push(dr1.length ? dsSum / dr1.length : 0);
-    dailyErrCounts.push(dc);
-    dailyEr.push(computeIpaOverallErrorRate(dr1, errByDayAnalyst, dc) * 100);
+    const analystDr1 = dr1.filter(r => !isSpecialistMember(r.name, (peopleByName[r.name] || {}).role));
+    const useRows = analystDr1.length ? analystDr1 : dr1;
+    const ms = useRows.map(r => ipaRowMetrics(r, errByDayAnalyst.get(dt + "|" + r.name) || 0));
+    const dc = useRows.some(r => r.hasErrorPoints) ? ms.reduce((s, x) => s + x.errPts, 0) : (dayErrCountsMap.get(dt) || 0);
+    dailyProd.push(medianArr(ms.map(x => x.prod)));
+    dailyScore.push(medianArr(ms.map(x => x.rowScore)));
+    dailyErrCounts.push(Math.round(dc * 10) / 10);
+    dailyEr.push(computeIpaOverallErrorRate(useRows, errByDayAnalyst, dc) * 100);
   });
 
   const nAll = r1All.length;
-  const overallErrPct = computeIpaOverallErrorRate(r1All, errByDayAnalyst, r2All.length) * 100;
-  const medErrPct = medianArr(allRates) * 100;
+  const totErr = Math.round((r1All.some(r => r.hasErrorPoints) ? sumErrPtsAll : r2All.length) * 10) / 10;
+  const overallErrPct = computeIpaOverallErrorRate(r1All, errByDayAnalyst, totErr) * 100;
 
   return {
     allMembers,
     analysts,
     topSpec,
     names: new Set(allMembers.map(r => r.name)),
-    meanProdAll: nAll ? sumProdAll / nAll : 0,
+    popMedProd, popMedEr, popMedScore,
+    kpiProd: medianArr(scopedAnalystProds),
+    kpiEr: medianArr(scopedAnalystErs),
     overallErrPct,
-    medErrPct,
+    kpiScore: medianArr(scopedAnalystScores),
+    meanProdAll: nAll ? sumProdAll / nAll : 0,
     meanScoreAll: nAll ? sumScoreAll / nAll : 0,
-    totalErr: r2All.length,
+    analystDaysCount: scopedAnalystScores.length,
+    totalErr: totErr,
     totalTasks: sumTasksAll,
     dailyProd,
     dailyEr,
@@ -2288,67 +2445,30 @@ VIEWS.progress = (el) => {
 VIEWS.overview = (el) => {
   const isIpa = STATE.dashMode === "ipa";
   const isInternal = STATE.dashMode === "internal";
-  const specKeys = new Set(SPECIALIST_ALLOW.map(normSpecialistKey));
   const pal = themePalette();
 
-  let analysts, topSpec, tops, totalErr, kpiProd, kpiEr, kpiScore, dailyProd, dailyEr, dailyScore, dailyErrCounts, varSorted;
-  let totalTasks = 0, medErrSub = 0;
+  const dash = isIpa
+    ? computeIpaDashboardData()
+    : computeLegacyDashboardData({ scope: isInternal ? "internal" : "global" });
 
-  if (isIpa) {
-    const ipa = computeIpaDashboardData();
-    analysts = ipa.analysts;
-    topSpec = ipa.topSpec;
-    tops = analysts[0];
-    totalErr = ipa.totalErr;
-    totalTasks = ipa.totalTasks;
-    kpiProd = ipa.meanProdAll;
-    kpiEr = ipa.overallErrPct;
-    medErrSub = ipa.medErrPct;
-    kpiScore = ipa.meanScoreAll;
-    dailyProd = ipa.dailyProd;
-    dailyEr = ipa.dailyEr;
-    dailyScore = ipa.dailyScore;
-    dailyErrCounts = ipa.dailyErrCounts;
-    varSorted = ipa.varSorted;
-  } else {
-    const hasLegacy = ((STATE.data && STATE.data.prod) || []).some(r => r.platform !== "IPA");
-    const meStats = mePersonStats({ scope: isInternal ? "internal" : "global" });
-    const names = new Set(meStats.map(r => r.name));
-    analysts = meStats.filter(r => r.role === "analyst" && !specKeys.has(normSpecialistKey(r.name)));
-    tops = analysts[0];
-    topSpec = meStats.find(r => r.role === "spec") || null;
-
-    totalErr = meStats.reduce((s, r) => s + r.errors, 0);
-    kpiProd = medianArr(analysts.map(r => r.mp));
-    kpiEr = medianArr(analysts.map(r => r.er));
-    kpiScore = medianArr(analysts.map(r => r.score));
-
-    const prodRows = ((STATE.data && STATE.data.prod) || []).filter(r => (!hasLegacy || r.platform !== "IPA") && r.date >= STATE.start && r.date <= STATE.end && names.has(r.name));
-    const misRows = ((STATE.data && STATE.data.mis) || []).filter(m => (!hasLegacy || m.platform !== "IPA") && m.date >= STATE.start && m.date <= STATE.end && names.has(m.name));
-    const days = [...new Set(prodRows.map(r => r.date))].sort();
-    const dayPerPerson = new Map(), dayPossible = new Map(), dayErrsMap = new Map();
-    prodRows.forEach(x => {
-      if (!dayPerPerson.has(x.date)) dayPerPerson.set(x.date, {});
-      const per = dayPerPerson.get(x.date);
-      per[x.name] = (per[x.name] || 0) + x.productivity;
-      if (x.possible > 0) dayPossible.set(x.date, (dayPossible.get(x.date) || 0) + x.possible);
-    });
-    const varCounts = {};
-    misRows.forEach(m => {
-      dayErrsMap.set(m.date, (dayErrsMap.get(m.date) || 0) + 1);
-      const v = m.variable || "Other";
-      varCounts[v] = (varCounts[v] || 0) + 1;
-    });
-    dailyProd = days.map(d => medianArr(Object.values(dayPerPerson.get(d) || {})));
-    dailyErrCounts = days.map(d => dayErrsMap.get(d) || 0);
-    dailyEr = days.map((d, i) => {
-      const pr = Object.values(dayPerPerson.get(d) || {}).reduce((a, b) => a + b, 0);
-      const poss = possiblePoints(pr, dayPossible.get(d) || 0);
-      return poss ? (dailyErrCounts[i] / poss) * 100 : 0;
-    });
-    dailyScore = dailyProd.map((p, i) => finalScore(p, (dailyEr[i] || 0) / 100));
-    varSorted = Object.entries(varCounts).sort((a, b) => b[1] - a[1]);
-  }
+  const analysts = dash.analysts;
+  const topSpec = dash.topSpec;
+  const tops = analysts[0];
+  const totalErr = dash.totalErr;
+  const totalTasks = dash.totalTasks || 0;
+  const kpiProd = dash.kpiProd;
+  const kpiEr = dash.kpiEr;
+  const overallErrSub = dash.overallErrPct || 0;
+  const kpiScore = dash.kpiScore;
+  const popMedScore = dash.popMedScore || 0;
+  const analystDaysCount = dash.analystDaysCount || 0;
+  const dailyProd = dash.dailyProd;
+  const dailyEr = dash.dailyEr;
+  const dailyScore = dash.dailyScore;
+  const dailyErrCounts = dash.dailyErrCounts;
+  const varSorted = dash.varSorted;
+  const fmtDelta = d => `${d >= 0 ? "+" : ""}${fmt(d)}`;
+  const deltaColor = d => d >= 0 ? "var(--good)" : "var(--danger)";
 
   const chev = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 18l6-6-6-6"/></svg>`;
   const starIco = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2z"/></svg>`;
@@ -2358,9 +2478,9 @@ VIEWS.overview = (el) => {
       <div class="avatar">${getInitials(p.name)}</div>
       <div class="who"><h4>${esc(p.name)} <span class="lead-tag">${starIco}${esc(tag)}</span></h4><span>${dispLoc(p.loc) || "&mdash;"}</span></div>
       ${isIpa ? `<div class="stat hide-m"><span class="sl">Total Tasks</span><span class="sv num">${(p.tasks || 0).toLocaleString()}</span></div>` : ""}
-      <div class="stat hide-m"><span class="sl">${isIpa ? "Mean Prod" : "Median Prod"}</span><span class="sv num">${fmt(p.mp)}</span></div>
+      <div class="stat hide-m"><span class="sl">Median Prod</span><span class="sv num">${fmt(p.mp)}</span></div>
       <div class="stat hide-s"><span class="sl">Error Rate</span><span class="sv num">${p.er.toFixed(2)}%</span></div>
-      <div class="stat"><span class="sl">Final Score</span><span class="sv num">${fmt(p.score)}</span></div>
+      <div class="stat"><span class="sl">Final Score</span><span class="sv num">${fmt(p.score)} <small style="font-size:11px;font-weight:700;color:${deltaColor(p.deltaScore ?? (p.score - popMedScore))}">${fmtDelta(p.deltaScore ?? (p.score - popMedScore))}</small></span></div>
       <div class="chev">${chev}</div>
     </div>`;
 
@@ -2381,33 +2501,33 @@ VIEWS.overview = (el) => {
     <section aria-label="Key figures">
       <div class="figures">
         <div class="figure">
-          <div class="fig-label">${isIpa ? "Mean Daily Productivity" : "Median Productivity"}</div>
+          <div class="fig-label">Median Productivity</div>
           <div class="fig-value">${fmt(kpiProd)}</div>
-          ${isIpa ? `<div class="fig-sub">Per-analyst-day average</div>` : ""}
+          <div class="fig-sub">${analystDaysCount} analyst-days</div>
           <div class="fig-spark">${buildSvgSparkline(dailyProd, pal.accent)}</div>
         </div>
         <div class="figure">
-          <div class="fig-label">${isIpa ? "Overall Error Rate" : "Median Error Rate"}</div>
+          <div class="fig-label">Median Error Rate</div>
           <div class="fig-value">${kpiEr.toFixed(2)}<span class="pct">%</span></div>
-          ${isIpa ? `<div class="fig-sub">Median Error Rate: ${medErrSub.toFixed(2)}%</div>` : ""}
+          <div class="fig-sub">Overall: ${overallErrSub.toFixed(2)}%</div>
           <div class="fig-spark">${buildSvgSparkline(dailyEr, pal.info)}</div>
         </div>
         <div class="figure hero-accent">
-          <div class="fig-label">${isIpa ? "Mean Final Score" : "Median Final Score"}</div>
+          <div class="fig-label">Median Final Score</div>
           <div class="fig-value">${fmt(kpiScore)}</div>
-          ${isIpa ? `<div class="fig-sub">Average of daily Prod &times; (1 &minus; Err)&sup3;</div>` : ""}
+          <div class="fig-sub">${isIpa ? "Prod &times; (1 &minus;/&plus; Err)&sup3; per analyst-day" : "Prod &times; (1 &minus; Err)&sup3; per analyst-day"}</div>
           <div class="fig-spark">${buildSvgSparkline(dailyScore, pal.accent)}</div>
         </div>
         <div class="figure">
           <div class="fig-label">Total Errors Logged</div>
           <div class="fig-value" style="color:var(--danger)">${totalErr.toLocaleString()}</div>
-          ${isIpa ? `<div class="fig-sub">${totalTasks.toLocaleString()} Total IPA Tasks</div>` : ""}
+          ${isIpa ? `<div class="fig-sub">${totalTasks.toLocaleString()} Total IPA Tasks</div>` : `<div class="fig-sub">Total error points in range</div>`}
           <div class="fig-spark">${buildSvgSparkline(dailyErrCounts.length > 1 ? dailyErrCounts : [0, 0], pal.danger)}</div>
         </div>
         <div class="figure">
           <div class="fig-label">Active Analysts</div>
           <div class="fig-value">${analysts.length}</div>
-          ${isIpa ? `<div class="fig-sub">${STATE.includeLegacy ? "IPA + Legacy Records" : "IPA Dedicated Scope"}</div>` : isInternal ? `<div class="fig-sub">Internal Roster</div>` : ""}
+          ${isIpa ? `<div class="fig-sub">${STATE.includeLegacy ? "IPA + Legacy Records" : "IPA Dedicated Scope"}</div>` : isInternal ? `<div class="fig-sub">Internal Roster</div>` : `<div class="fig-sub">Full-Pop Med: ${fmt(popMedScore)}</div>`}
           <div class="fig-spark">${buildSvgSparkline([analysts.length, analysts.length + 1, analysts.length, analysts.length], pal.gold)}</div>
         </div>
       </div>
@@ -2508,9 +2628,11 @@ VIEWS.overview = (el) => {
       target.innerHTML = `
         <div class="table-scroll">
           <table class="ledger-table">
-            <thead><tr><th class="num">#</th><th>Analyst</th><th>Location</th>${isIpa ? `<th class="num">Total Tasks</th>` : ""}<th class="num">${isIpa ? "Mean Prod" : "Median Prod"}</th><th class="num">Errors</th><th>Error Rate</th><th class="num">Final Score</th></tr></thead>
+            <thead><tr><th class="num">#</th><th>Analyst</th><th>Location</th>${isIpa ? `<th class="num">Total Tasks</th>` : ""}<th class="num">Median Prod</th><th class="num">Errors</th><th>Error Rate</th><th class="num">Final Score</th><th class="num">&Delta; Median</th></tr></thead>
             <tbody>
-              ${list.map((r, i) => `
+              ${list.map((r, i) => {
+                const ds = r.deltaScore != null ? r.deltaScore : (r.score - popMedScore);
+                return `
                 <tr tabindex="0">
                   <td class="num"><strong>#${i + 1}</strong></td>
                   <td><div style="display:flex;align-items:center;gap:10px"><div class="avatar-sm">${getInitials(r.name)}</div><strong>${esc(r.name)}</strong></div></td>
@@ -2520,7 +2642,9 @@ VIEWS.overview = (el) => {
                   <td class="num mono-val" style="color:var(--danger);font-weight:700">${r.errors}</td>
                   <td><span class="pill ${r.er <= 1.5 ? "good" : "warn"}">${r.er.toFixed(2)}%</span></td>
                   <td class="num"><span class="score-num">${fmt(r.score)}</span></td>
-                </tr>`).join("")}
+                  <td class="num mono-val" style="font-weight:700;color:${deltaColor(ds)}">${fmtDelta(ds)}</td>
+                </tr>`;
+              }).join("")}
             </tbody>
           </table>
         </div>`;
@@ -2591,13 +2715,17 @@ VIEWS.overview = (el) => {
 
 function renderRankStreamCard(r, rank, isIpa = false) {
   const pct = Math.max(0, Math.min(100, (r.score / 600) * 100));
+  const ds = r.deltaScore != null ? r.deltaScore : 0;
+  const dsHtml = r.deltaScore != null
+    ? `<span class="mono-val" style="display:block;font-size:11px;font-weight:700;color:${ds >= 0 ? "var(--good)" : "var(--danger)"}">${ds >= 0 ? "+" : ""}${fmt(ds)} vs med</span>`
+    : "";
   return `
     <div class="ledger-row ${rank <= 3 ? "top3" : ""}" tabindex="0" role="button">
       <div class="rank">#${rank}</div>
       <div class="who"><h4>${esc(r.name)}</h4><span>${dispLoc(r.loc) || "&mdash;"}${isIpa && r.tasks ? " &bull; " + r.tasks.toLocaleString() + " tasks" : ""}</span></div>
-      <div class="cell hide-m"><span class="sl">${isIpa ? "Mean Prod" : "Median Prod"}</span><span class="sv num">${fmt(r.mp)}</span><div class="rail"><i style="width:${pct}%"></i></div></div>
+      <div class="cell hide-m"><span class="sl">Median Prod</span><span class="sv num">${fmt(r.mp)}</span><div class="rail"><i style="width:${pct}%"></i></div></div>
       <div class="cell"><span class="sl">Error Rate</span><span class="sv num">${r.er.toFixed(2)}%</span></div>
-      <div class="cell"><span class="sl">Final Score</span><span class="score-num">${fmt(r.score)}</span></div>
+      <div class="cell"><span class="sl">Final Score</span><span class="score-num">${fmt(r.score)}</span>${dsHtml}</div>
       <div class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 18l6-6-6-6"/></svg></div>
     </div>`;
 }
@@ -2744,8 +2872,18 @@ VIEWS.matrix = (el, rows) => {
     <section class="ledger-section">
       <div class="section-head"><div><h3>Methodology</h3><p class="deck">Scoring &amp; error definitions.</p></div></div>
       <div class="method-grid">
-        <div class="method-cell"><h4>How Scoring Works</h4><p>Quality &amp; Productivity Scoring from <code>legacy_analyst_daily_scores</code>:</p><div class="formula">Final Score = Productivity Score &times; (1 &minus; Error Rate)&sup3;</div><p><code>Error Rate = Total Errors / Total Possible Error Points</code> per analyst per day.</p></div>
-        <div class="method-cell"><h4>Reading the Figures</h4><p><strong>Error Share:</strong> share of all logged errors.</p><p><strong>People Impact:</strong> % of active team members affected (flagged above 30%).</p></div>
+        <div class="method-cell">
+          <h4>Legacy (Global) Scoring</h4>
+          <p>Per analyst per day from <code>legacy_analyst_daily_scores</code> (denominator: 7 pts/IR-or-Recon + 4 pts/line item + 4 pts/Recon misc charge):</p>
+          <div class="formula">Final Score = Productivity Score &times; (1 &minus; Error Rate)&sup3;</div>
+          <p><code>Error Rate = Total Errors / Total Possible Error Points</code>. Medians &amp; Delta From Median run across all analyst-day rows.</p>
+        </div>
+        <div class="method-cell">
+          <h4>IPA (All Tasks) Scoring</h4>
+          <p>Per analyst per day from <code>ipa_task_portal_analyst_daily_scores</code> (single-var 1, SLI 4, MISC 4, MLI 4&times;lines+1+4; 3&times; target cap, floor &minus;2000):</p>
+          <div class="formula">Final Score = Prod &times; (1 &minus; Err)&sup3; if Prod &ge; 0, else Prod &times; (1 + Err)&sup3;</div>
+          <p><strong>Error Share &amp; Impact:</strong> share of logged mistakes and % of active analysts affected (flagged &gt; 30%).</p>
+        </div>
       </div>
     </section>`;
 
@@ -2783,38 +2921,40 @@ function periodInfo() {
   return { dates, label: "Period (" + (dates.length ? f(dates[0]) + " – " + f(dates[dates.length - 1]) : "—") + ")" };
 }
 function memberDailySeries(name, platformFilter = "") {
-  const d = STATE.data, map = {};
+  const d = STATE.data || { prod: [], mis: [] }, map = {};
   const hasLegacy = (d.prod || []).some(r => r.platform !== "IPA");
+  const isIpa = platformFilter === "IPA";
   const matchPlat = r => platformFilter ? r.platform === platformFilter : (!hasLegacy || r.platform !== "IPA");
   d.prod.forEach(r => {
     if (r.name === name && matchPlat(r) && r.date >= STATE.start && r.date <= STATE.end) {
-      const e = map[r.date] || (map[r.date] = { prod: 0, err: 0, possible: 0, errRateSum: 0, rateRows: 0, tasks: 0, finalScoreSum: 0, hasRate: false });
-      e.prod += r.productivity;
+      const e = map[r.date] || (map[r.date] = { date: r.date, prod: 0, possible: 0, errorPoints: 0, hasErrorPoints: false, errWeighted: 0, rateRows: 0, errRateSum: 0, hasErrorRate: false, finalScoreSum: 0, tasks: 0, misPts: 0 });
+      e.prod += (Number(r.productivity) || 0);
       e.tasks += (r.tasks || 0);
-      if (r.possible > 0) e.possible += r.possible;
+      if (r.possible > 0) e.possible += Number(r.possible);
+      if (r.hasErrorPoints) { e.errorPoints += (Number(r.errorPoints) || 0); e.hasErrorPoints = true; }
       if (r.hasErrorRate) {
-        const er = Math.min(1, Math.max(0, Number(r.errorRate) || 0));
-        e.errRateSum += er; e.rateRows++; e.hasRate = true;
-        e.finalScoreSum += r.productivity * Math.pow(1 - er, SCORE_EXPONENT);
+        const er = clampRate(r.errorRate);
+        e.errRateSum += er; e.rateRows++; e.hasErrorRate = true;
+        e.finalScoreSum += finalScore(r.productivity, er, isIpa);
       }
     }
   });
   d.mis.forEach(m => {
     if (m.name === name && matchPlat(m) && m.date >= STATE.start && m.date <= STATE.end) {
-      const e = map[m.date] || (map[m.date] = { prod: 0, err: 0, possible: 0, errRateSum: 0, rateRows: 0, tasks: 0, finalScoreSum: 0, hasRate: false });
-      e.err += 1;
+      const e = map[m.date] || (map[m.date] = { date: m.date, prod: 0, possible: 0, errorPoints: 0, hasErrorPoints: false, errWeighted: 0, rateRows: 0, errRateSum: 0, hasErrorRate: false, finalScoreSum: 0, tasks: 0, misPts: 0 });
+      e.misPts += (Number(m.errorPoints) || 1);
     }
   });
   return Object.entries(map).map(([date, v]) => {
-    if (platformFilter === "IPA" && v.hasRate) {
-      const erFrac = v.rateRows ? v.errRateSum / v.rateRows : 0;
-      const poss = v.err > 0 && erFrac > 0 ? v.err / erFrac : 0;
-      const avgP = v.rateRows ? v.prod / v.rateRows : v.prod;
-      return { date, prod: avgP, err: v.err, possible: poss, er: erFrac * 100, tasks: v.tasks, rowScore: v.rateRows ? v.finalScoreSum / v.rateRows : finalScore(avgP, erFrac) };
+    if (isIpa) {
+      const rowArg = { ...v, errorRate: v.rateRows ? (v.errRateSum / v.rateRows) : 0 };
+      const m = ipaRowMetrics(rowArg, v.misPts);
+      const rowScore = (v.hasErrorRate && v.rateRows > 0 && !v.possible) ? (v.finalScoreSum / v.rateRows) : m.rowScore;
+      return { date, prod: v.prod, err: m.errPts, possible: m.possible, er: m.errFrac * 100, tasks: v.tasks, rowScore };
     }
-    const possible = possiblePoints(v.prod, v.possible || 0);
-    const erFrac = possible ? v.err / possible : 0;
-    return { date, prod: v.prod, err: v.err, possible, er: erFrac * 100, tasks: v.tasks, rowScore: finalScore(v.prod, erFrac) };
+    const rowArg = { ...v, errorRate: v.rateRows ? (v.errRateSum / v.rateRows) : 0 };
+    const m = legacyRowMetrics(rowArg, v.misPts);
+    return { date, prod: m.prod, err: m.errPts, possible: m.possible, er: m.errFrac * 100, tasks: v.tasks, rowScore: m.rowScore };
   }).sort((a, b) => a.date.localeCompare(b.date));
 }
 function varPriority(share) { return share > 0.2 ? "Critical" : share > 0.1 ? "High" : "Standard"; }
@@ -2967,26 +3107,25 @@ function openPerson(person) {
   const hasLegacy = ((STATE.data && STATE.data.prod) || []).some(r => r.platform !== "IPA");
   DRAWER.mistakes = (STATE.data.mis || []).filter(m => m.name === person.name && (platFilter ? m.platform === platFilter : (!hasLegacy || m.platform !== "IPA")) && m.date >= STATE.start && m.date <= STATE.end);
   DRAWER.deleted = getDeleted(person.name); DRAWER.catFilter = ""; DRAWER.range = splitWeeks(); refreshDrawerCats();
+  const dashRef = isIpaCtx
+    ? computeIpaDashboardData()
+    : computeLegacyDashboardData({ scope: STATE.view === "overview" && STATE.dashMode === "internal" ? "internal" : "global" });
+  const popMedScore = dashRef.popMedScore || 0;
+  const popMedEr = dashRef.popMedEr || 0;
   const meTotErr = DRAWER.series.reduce((s, x) => s + x.err, 0);
-  if (isIpaCtx) {
-    const n = DRAWER.series.length || 1;
-    const meanP = DRAWER.series.reduce((s, x) => s + x.prod, 0) / n;
-    const meanSc = DRAWER.series.reduce((s, x) => s + (x.rowScore || 0), 0) / n;
-    const poss = DRAWER.series.reduce((s, x) => s + (x.possible || 0), 0);
-    const errPct = person.er != null ? person.er : (poss ? (meTotErr / poss) * 100 : (DRAWER.series.reduce((s, x) => s + x.er, 0) / n));
-    DRAWER.me = { med: meanP, errs: meTotErr, poss, er: errPct, score: person.score != null ? person.score : meanSc, isIpa: true };
-  } else {
-    const meMed = medianArr(DRAWER.series.map(s => s.prod)), meTotProd = DRAWER.series.reduce((s, x) => s + x.prod, 0);
-    const mePossReal = DRAWER.series.reduce((sum, x) => sum + (x.possible || 0), 0) || meTotProd * 6;
-    const meFracReal = mePossReal ? meTotErr / mePossReal : 0;
-    DRAWER.me = { med: meMed, errs: meTotErr, poss: mePossReal, er: meFracReal * 100, score: finalScore(meMed, meFracReal), isIpa: false };
-  }
+  const meMedProd = person.mp != null ? person.mp : medianArr(DRAWER.series.map(s => s.prod));
+  const mePossReal = person.possible != null ? person.possible : DRAWER.series.reduce((sum, x) => sum + (x.possible || 0), 0);
+  const meErrPct = person.er != null ? person.er : (mePossReal > 0 ? (meTotErr / mePossReal) * 100 : medianArr(DRAWER.series.map(x => x.er)));
+  const meScore = person.score != null ? person.score : medianArr(DRAWER.series.map(x => x.rowScore));
+  const meDeltaScore = person.deltaScore != null ? person.deltaScore : (meScore - popMedScore);
+  const meDeltaEr = person.deltaEr != null ? person.deltaEr : (meErrPct - popMedEr);
+  DRAWER.me = { med: meMedProd, errs: Math.round(meTotErr * 10) / 10, poss: mePossReal, er: meErrPct, score: meScore, deltaScore: meDeltaScore, deltaEr: meDeltaEr, isIpa: isIpaCtx };
   document.getElementById("drawerBodyContent").innerHTML = `
     <div class="kpi-strip">
-      <div class="mini-kpi"><span>${isIpaCtx ? "Mean Daily Prod" : "Median Prod"}</span><strong>${fmt(DRAWER.me.med)}</strong></div>
+      <div class="mini-kpi"><span>Median Prod</span><strong>${fmt(DRAWER.me.med)}</strong></div>
       <div class="mini-kpi"><span>Errors</span><strong style="color:var(--danger)">${DRAWER.me.errs}</strong></div>
-      <div class="mini-kpi"><span>Error Rate</span><strong style="color:${DRAWER.me.er <= 1.5 ? "var(--good)" : "var(--warn)"}">${DRAWER.me.er.toFixed(2)}%</strong></div>
-      <div class="mini-kpi"><span>Final Score</span><strong style="color:var(--accent)">${fmt(DRAWER.me.score)}</strong></div>
+      <div class="mini-kpi"><span>Error Rate</span><strong style="color:${DRAWER.me.er <= 1.5 ? "var(--good)" : "var(--warn)"}">${DRAWER.me.er.toFixed(2)}%</strong><span style="font-size:10.5px;color:${DRAWER.me.deltaEr <= 0 ? "var(--good)" : "var(--danger)"};font-weight:700">${DRAWER.me.deltaEr >= 0 ? "+" : ""}${DRAWER.me.deltaEr.toFixed(2)}% vs med</span></div>
+      <div class="mini-kpi"><span>Final Score</span><strong style="color:var(--accent)">${fmt(DRAWER.me.score)}</strong><span style="font-size:10.5px;color:${DRAWER.me.deltaScore >= 0 ? "var(--good)" : "var(--danger)"};font-weight:700">${DRAWER.me.deltaScore >= 0 ? "+" : ""}${fmt(DRAWER.me.deltaScore)} vs med</span></div>
     </div>
     <div class="deep-section"><h4>Daily Trends</h4><div class="drawer-chart-grid"><div><p class="drawer-chart-sub">Error Rate %</p><div class="drawer-chart-wrap"><canvas id="deepErrTrend"></canvas></div></div><div><p class="drawer-chart-sub">Productivity</p><div class="drawer-chart-wrap"><canvas id="deepProdTrend"></canvas></div></div></div></div>
     <div class="deep-section"><h4>Variable Distribution</h4><div class="drawer-chart-wrap"><canvas id="deepVarDist"></canvas></div></div>
@@ -3056,6 +3195,16 @@ function parseSheetDate(v) {
   const s = String(v).trim();
   if (/^\d+(\.\d+)?$/.test(s)) { const n = parseFloat(s); if (n > 20000 && n < 80000) return new Date(Math.round((n - 25569) * 864e5)).toISOString().slice(0, 10); }
   const d = new Date(s); return isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
+}
+function parseRateCell(v) {
+  const s = String(v ?? "").trim();
+  if (!s) return 0;
+  if (s.endsWith("%")) {
+    const n = parseFloat(s.slice(0, -1));
+    return Number.isFinite(n) ? n / 100 : 0;
+  }
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : 0;
 }
 function cell(row, ...keys) {
   for (const k of keys) {
@@ -3156,17 +3305,25 @@ async function importWorkbook(arrayBuffer) {
         const tl = cell(r, "team_lead_login", "Team", "tl").toLowerCase();
         if (isProd) {
           const erStr = cell(r, "error_rate");
+          const epStr = cell(r, "total_error_points", "error_points", "total_errors");
+          const fsStr = cell(r, "final_score");
           prod.push({
             name, date, tl,
             productivity: parseFloat(cell(r, "productivity_score", "productivity")) || 0,
+            errorPoints: epStr !== "" ? (parseFloat(epStr) || 0) : 0,
+            hasErrorPoints: epStr !== "",
             possible: parseFloat(cell(r, "total_possible_error_points", "possible_error_points", "total_possible_points", "possible_points")) || 0,
-            errorRate: erStr !== "" ? (parseFloat(erStr) || 0) : 0,
+            errorRate: erStr !== "" ? parseRateCell(erStr) : 0,
             hasErrorRate: erStr !== "",
-            finalScore: parseFloat(cell(r, "final_score")) || 0,
+            finalScore: fsStr !== "" ? (parseFloat(fsStr) || 0) : 0,
+            hasFinalScore: fsStr !== "",
             platform, loc, tasks: parseFloat(cell(r, "total_tasks")) || 0
           });
         } else {
-          mis.push({ name, date, tl, variable: cell(r, "variable", "task_type", "mistake_area") || "Other", restaurant: cell(r, "Unit Name", "restaurant") || "Unknown", order: cell(r, "order_url") || "", platform, loc });
+          const mepStr = cell(r, "error_points");
+          const mepNum = mepStr !== "" ? parseFloat(mepStr) : 1;
+          if (platform === "IPA" && mepStr !== "" && Number.isFinite(mepNum) && mepNum <= 0) return;
+          mis.push({ name, date, tl, variable: cell(r, "variable", "task_type", "mistake_area") || "Other", restaurant: cell(r, "Unit Name", "restaurant") || "Unknown", order: cell(r, "order_url") || "", errorPoints: Number.isFinite(mepNum) ? mepNum : 1, platform, loc });
         }
         bump(s.loc, loc); bump(s.tl, tl); bump(s.am, cell(r, "Concerning AM", "assistant_manager", "am").toLowerCase());
       });
